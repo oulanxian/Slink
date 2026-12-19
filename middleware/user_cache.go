@@ -10,9 +10,11 @@ import (
 )
 
 // 鉴权中间件的用户查询缓存（两级）：
-//   L1 进程内 sync.Map(5s TTL)——单实例部署下零网络开销;
-//   L2 全局 cache.GlobalCache——配置 Redis 时数据落 Redis,多实例共享,
-//      L1 未命中时回源 L2,仍远快于数据库往返。
+//
+//	L1 进程内 sync.Map(5s TTL)——单实例部署下零网络开销;
+//	L2 全局 cache.GlobalCache——配置 Redis 时数据落 Redis,多实例共享,
+//	   L1 未命中时回源 L2,仍远快于数据库往返。
+//
 // 权限变更（降级/删除）由管理端调用 InvalidateUserCache 主动失效两级缓存;
 // 未主动失效的变更最多 5 秒（L1 TTL）生效。
 const userCacheTTL = 5 * time.Second

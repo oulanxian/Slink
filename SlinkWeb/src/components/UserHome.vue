@@ -116,7 +116,7 @@
           <div class="progress-bar" :style="{ width: storageUsage + '%' }"></div>
         </div>
         <div class="text-xs text-neutral-500 mt-1">
-          {{ usedStorage }} / {{ totalStorage }}
+          {{ usedStorage }} / {{ totalStorage }}<span v-if="storagePercentText">（{{ storagePercentText }}）</span>
         </div>
       </div>
     </aside>
@@ -178,17 +178,21 @@ const isMobile = ref(false)
 const usedStorage = ref('—')
 const totalStorage = ref('—')
 const storageUsage = ref(0)
+const storagePercentText = ref('')
 
-function formatMB(mb: number): string {
-  if (mb < 1) return `${(mb * 1024).toFixed(2)} KB`
-  if (mb < 1024) return `${mb.toFixed(2)} MB`
-  return `${(mb / 1024).toFixed(2)} GB`
-}
-
+/**
+ * 容量统一按字节计算，避免单位混算：
+ * - 后端 user.capacity 单位是字节（model/user.go，0=无限制）
+ * - 后端 dashboard.used_size_mb 单位是 MB（api/image.go SUM(size 字节)/1048576）
+ * 此前已用按 MB、总量按字节分别格式化再拼百分比，小用量时 Math.round
+ * 还会把百分比打成 0%，看起来像算错。现在先都换成字节再算。
+ */
 function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return '无限制'
-  const mb = bytes / (1024 * 1024)
-  return formatMB(mb)
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)))
+  const v = bytes / Math.pow(1024, i)
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(2)} ${units[i]}`
 }
 
 async function loadSidebarUsage() {
@@ -209,14 +213,23 @@ async function loadSidebarUsage() {
     }
     totalStorage.value = capBytes > 0 ? formatBytes(capBytes) : '无限制'
 
-    // 解析已用存储
+    // 解析已用存储：优先后端字节字段，没有则把 used_size_mb 换回字节
     if (dashRes?.data?.status && dashRes.data.data?.dashboard) {
-      const mb = Number(dashRes.data.data.dashboard.used_size_mb) || 0
-      usedStorage.value = formatMB(mb)
-      // 无限制（capacity<=0）时进度条不按假分母计算，保持 0 并显示「无限制」
-      storageUsage.value = capBytes > 0
-        ? Math.min(100, Math.round((mb / (capBytes / (1024 * 1024))) * 100))
-        : 0
+      const dash = dashRes.data.data.dashboard as any
+      const usedBytes = Number(dash.used_size_bytes) > 0
+        ? Number(dash.used_size_bytes)
+        : (Number(dash.used_size_mb) || 0) * 1024 * 1024
+      usedStorage.value = formatBytes(usedBytes)
+      if (capBytes > 0) {
+        const pct = Math.min(100, (usedBytes / capBytes) * 100)
+        // 百分比保留一位小数；有用量时进度条至少露一点，不再显示假 0%
+        storagePercentText.value = `${pct.toFixed(1)}%`
+        storageUsage.value = usedBytes > 0 ? Math.max(1, pct) : 0
+      } else {
+        // 无限制时不按假分母算百分比
+        storagePercentText.value = ''
+        storageUsage.value = 0
+      }
     }
   } catch {
     // 静默失败
@@ -303,6 +316,9 @@ onUnmounted(() => {
 })
 
 watch(() => route.name, () => {
+  if (userStore.isLoggedIn) loadSidebarUsage()
+})
+watch(() => userStore.usageVersion, () => {
   if (userStore.isLoggedIn) loadSidebarUsage()
 })
 </script>

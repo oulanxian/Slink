@@ -253,8 +253,12 @@ import { userAPI, imageAPI } from '../../api'
 import { useMessage } from '../../composables/useMessage'
 import { usePendingUploadStore } from '../../stores/pending-upload'
 import { watermarkedFileFromPolicy, type GroupPolicyLike } from '../../utils/watermarkCanvas'
+import { copyText } from '../../utils/copy'
+import { errorMessage } from '../../utils/request'
+import { useUserStore } from '../../stores/user'
 
 const { toast } = useMessage()
+const userStore = useUserStore()
 const pendingUploadStore = usePendingUploadStore()
 
 const isDragOver = ref(false)
@@ -284,11 +288,13 @@ interface UploadPolicy extends GroupPolicyLike {
 const policy = ref<UploadPolicy | null>(null)
 const applyWatermark = ref(true)
 const watermarkEnabled = computed(() => !!policy.value?.is_enable_watermark)
+// 与后端 model.DefaultUploadFileSizeKB 一致：策略为 0/未配置时后端回退 15120KB，不是「不限」
+const FALLBACK_MAX_FILE_KB = 15120
 const maxFileBytes = computed(() => {
   const kb = Number(policy.value?.maximum_file_size) || 0
-  return kb > 0 ? kb * 1024 : 0 // 0 = 不限制（以服务端校验为准）
+  return (kb > 0 ? kb : FALLBACK_MAX_FILE_KB) * 1024
 })
-const maxFileSize = computed(() => (maxFileBytes.value > 0 ? formatFileSize(maxFileBytes.value) : '不限'))
+const maxFileSize = computed(() => formatFileSize(maxFileBytes.value))
 const acceptedSuffixes = computed(() =>
   (policy.value?.accepted_file_suffixes?.length
     ? policy.value.accepted_file_suffixes
@@ -330,6 +336,7 @@ const linkTabs = [
 const totalImages = ref(0)
 
 onMounted(async () => {
+  userStore.getSystemInfo().catch(() => {})
   await Promise.all([loadUserConfigAndStrategies(), loadPolicy(), loadTotalImages()])
   const fromHome = pendingUploadStore.takeFiles()
   if (fromHome.length) addFilesToQueue(fromHome)
@@ -359,6 +366,11 @@ const loadUserConfigAndStrategies = async () => {
           name: s.name,
           introduction: s.introduction || ''
         }))
+        // 默认策略可能已被删除/未分配给当前用户：不在可用列表里就选第一个可用的，
+        // 避免下拉空白却仍提交旧 ID 反复失败
+        if (!availableStrategies.value.some((s) => s.id === selectedStrategy.value)) {
+          selectedStrategy.value = availableStrategies.value[0]?.id ?? selectedStrategy.value
+        }
       }
     }
   } catch {
@@ -432,6 +444,7 @@ const handlePaste = (event: ClipboardEvent) => {
   if (!files.length) return
   // 按本次新增的 item id 自动上传，避免同名 image.png 误传队列里的旧文件
   const addedIds = addFilesToQueue(files)
+  // pasted_action 约定: 1=直接上传 0=等待上传
   if (userConfig.value.pasted_action === 1) {
     for (const item of uploadQueue.value) {
       if (addedIds.includes(item.id) && item.status === 'waiting') void uploadFile(item)
@@ -457,11 +470,13 @@ const handleUrlUpload = async () => {
       uploadedImages.value.unshift(response.data.data)
       urlInput.value = ''
       toast.success('从 URL 上传成功！')
+      void loadTotalImages()
+      userStore.bumpUsage()
     } else {
       toast.error(`上传失败：${response.data.message || '未知错误'}`)
     }
   } catch (error: any) {
-    toast.error(`上传失败：${error.response?.data?.error || error.response?.data?.message || error.message || '网络错误'}`)
+    toast.error(`上传失败：${errorMessage(error, '网络错误')}`)
   } finally {
     isUrlUploading.value = false
   }
@@ -549,7 +564,7 @@ const uploadFile = async (item: QueueItem) => {
     let fileToUpload = item.file
     if (watermarkEnabled.value && applyWatermark.value && policy.value) {
       // 水印失败要明确报错，不能静默上传原图冒充已加水印
-      fileToUpload = await watermarkedFileFromPolicy(item.file, policy.value)
+      fileToUpload = await watermarkedFileFromPolicy(item.file, policy.value, undefined, userStore.siteName)
       if (maxFileBytes.value > 0 && fileToUpload.size > maxFileBytes.value) {
         throw new Error(`加水印后 ${formatFileSize(fileToUpload.size)}，超过上限 ${maxFileSize.value}（WebP/GIF 转 PNG 会变大）`)
       }
@@ -567,6 +582,8 @@ const uploadFile = async (item: QueueItem) => {
       item.result = response.data.data
       uploadedImages.value.push(response.data.data)
       toast.success(`图片 "${response.data.data.origin_name}" 上传成功！`)
+      void loadTotalImages()
+      userStore.bumpUsage()
       if (userConfig.value.is_auto_clear_preview === 1 && item.preview) {
         URL.revokeObjectURL(item.preview)
         item.preview = null
@@ -586,7 +603,7 @@ const uploadFile = async (item: QueueItem) => {
       return
     }
     item.status = 'error'
-    item.error = error.response?.data?.error || error.response?.data?.message || error.message || '上传失败，请重试'
+    item.error = errorMessage(error, '上传失败，请重试')
     toast.error(item.error)
   } finally {
     if (slotHeld) releaseSlot()
@@ -686,17 +703,10 @@ const copyImageLink = async (index: number) => {
   if (!image) return
   const link = getImageLink(image, index)
   try {
-    await navigator.clipboard.writeText(link)
+    await copyText(link)
     toast.success(`图片 "${image.origin_name}" 的链接已复制到剪贴板！`)
   } catch {
-    const input = document.querySelectorAll<HTMLInputElement>('.link-input')[index]
-    if (input) {
-      input.select()
-      document.execCommand('copy')
-      toast.success('链接已复制到剪贴板！')
-    } else {
-      toast.error('复制失败，请手动复制')
-    }
+    toast.error('复制失败，请选中链接手动复制')
   }
 }
 </script>

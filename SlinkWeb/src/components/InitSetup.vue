@@ -84,6 +84,7 @@
               placeholder="再次输入密码"
             />
             <p v-if="passwordMismatch" class="text-red-500 text-xs mt-1">两次输入的密码不一致</p>
+            <p v-else-if="formData.adminPassword && !confirmPassword" class="text-amber-600 text-xs mt-1">请再次输入密码确认</p>
           </div>
         </div>
 
@@ -307,7 +308,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { http } from '../utils/request'
 import { useMessage } from '../composables/useMessage'
@@ -370,7 +371,11 @@ const passwordMismatch = computed(() => {
 
 const canProceed = computed(() => {
   if (currentStep.value === 1) {
-    return !!formData.value.adminAccount && formData.value.adminPassword.length >= 6 && !passwordMismatch.value
+    // 确认密码必填且一致，否则下一步按钮禁用并有可见提示（见模板 confirmHint）
+    return !!formData.value.adminAccount
+      && formData.value.adminPassword.length >= 6
+      && !!confirmPassword.value
+      && !passwordMismatch.value
   }
   if (currentStep.value === 2) {
     const c = formData.value.databaseConfig
@@ -401,6 +406,13 @@ const getCacheTypeName = () => {
   return { memory: '内存缓存', file: '文件缓存', redis: 'Redis 缓存' }[formData.value.cacheType] || '内存缓存'
 }
 
+// 测通后改配置，旧的「连接成功」立即失效，避免误导
+watch(() => formData.value.databaseConfig, () => { testResult.value = null }, { deep: true })
+watch(
+  () => [formData.value.redisHost, formData.value.redisPort, formData.value.redisPassword, formData.value.redisDB],
+  () => { redisTestResult.value = null }
+)
+
 const nextStep = () => {
   if (canProceed.value && currentStep.value < 3) { currentStep.value++; error.value = '' }
 }
@@ -412,7 +424,7 @@ const previousStep = () => {
 const testDatabaseConnection = async () => {
   testing.value = true; testResult.value = null; error.value = ''
   try {
-    const response = await http.post('/api/init/test-db', formData.value.databaseConfig)
+    const response = await http.post('/api/init/test-db', formData.value.databaseConfig, { timeout: 30000 })
     testResult.value = response.data.code === 200
       ? { success: true, message: '连接成功' }
       : { success: false, message: response.data.msg || '连接失败' }
@@ -429,7 +441,7 @@ const testRedisConnection = async () => {
       port: formData.value.redisPort || 6379,
       password: formData.value.redisPassword,
       db: formData.value.redisDB || 0
-    })
+    }, { timeout: 30000 })
     redisTestResult.value = response.data.code === 200
       ? { success: true, message: '连接成功' }
       : { success: false, message: response.data.msg || '连接失败' }
@@ -439,7 +451,26 @@ const testRedisConnection = async () => {
 }
 
 const handleSubmit = async () => {
-  if (!canProceed.value) return
+  // 提交前完整校验并给出可见提示，避免隐藏的 required 控件拦截导致点击无反应
+  if (!formData.value.adminAccount || formData.value.adminPassword.length < 6) {
+    currentStep.value = 1
+    error.value = '请填写登录账号和至少 6 位的登录密码'
+    return
+  }
+  if (!confirmPassword.value) {
+    currentStep.value = 1
+    error.value = '请再次输入密码确认'
+    return
+  }
+  if (passwordMismatch.value) {
+    currentStep.value = 1
+    error.value = '两次输入的密码不一致'
+    return
+  }
+  if (!canProceed.value) {
+    error.value = '请先补全当前步骤的必填项'
+    return
+  }
   submitting.value = true; error.value = ''
   try {
     const payload: any = {
@@ -455,7 +486,7 @@ const handleSubmit = async () => {
       payload.redis_password = formData.value.redisPassword || ''
       payload.redis_db = formData.value.redisDB || 0
     }
-    const response = await http.post('/api/init/setup', payload)
+    const response = await http.post('/api/init/setup', payload, { timeout: 60000 })
     if (response.data.code === 200) {
       toast.success('初始化成功！请使用管理员账号登录。')
       window.location.href = '/'

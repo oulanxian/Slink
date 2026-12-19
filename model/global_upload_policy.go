@@ -128,6 +128,7 @@ func (r *GlobalUploadPolicy) toGroupConfig() (*GroupConfig, error) {
 		if err := json.Unmarshal([]byte(r.WatermarkConfigsJSON), &wc); err != nil {
 			return nil, err
 		}
+		SanitizeLegacyWatermarkDefaults(&wc)
 		c.WatermarkConfigs = &wc
 	}
 	return c, nil
@@ -185,6 +186,9 @@ func EnsureGlobalUploadPolicy(db *gorm.DB) error {
 		base := NewDefaultGroupConfig()
 		if legacy != nil {
 			base = *legacy
+		} else if pg, err := GetDefaultUploadPolicyGroup(db); err == nil && pg != nil {
+			// 单数据源：策略组为准，旧单例表只是兼容镜像
+			base = *pg.ToGroupConfig()
 		} else if g, err := GetDefaultGroup(db); err == nil {
 			if gc, err := GetGroupConfig(g); err == nil {
 				base = *gc

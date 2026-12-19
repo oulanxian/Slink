@@ -170,16 +170,74 @@ func DeleteConfig(db *gorm.DB, id uint) error {
 	return db.Delete(&Config{}, id).Error
 }
 
-// UpdateConfigs 批量更新配置
+// UpdateConfigs 批量更新配置（upsert）。
+// 键不存在时插入（此前只 UPDATE，站点信息等未种子化的键保存静默写 0 行）；
+// 用 map 更新绕开 GORM 结构体零值忽略，字符串配置可清空（如防盗链域名）。
+// default_storage_gb 与 user_initial_capacity 互相同步，保持同一口径：
+// 前者是首页展示的 GB 数，后者是建用户实际用的字节数。
 func UpdateConfigs(db *gorm.DB, configs []Config) error {
 	InvalidateConfigCache("") // 全部失效
-	for _, cfg := range configs {
-		err := db.Model(&Config{}).Where("config_key = ?", cfg.ConfigKey).Updates(Config{Value: cfg.Value, Description: cfg.Description}).Error
-		if err != nil {
-			return err
+	configs = syncCapacityConfigs(configs)
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, cfg := range configs {
+			if cfg.ConfigKey == "" {
+				continue
+			}
+			updates := map[string]interface{}{"value": cfg.Value}
+			if cfg.Description != "" {
+				updates["description"] = cfg.Description
+			}
+			res := tx.Model(&Config{}).Where("config_key = ?", cfg.ConfigKey).Updates(updates)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				row := Config{ConfigKey: cfg.ConfigKey, Value: cfg.Value, Description: cfg.Description}
+				if err := tx.Create(&row).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// syncCapacityConfigs 让 default_storage_gb / user_initial_capacity 保持一致：
+// 只收到其一时补齐另一键；两者都收到时以字节数 user_initial_capacity 为准。
+func syncCapacityConfigs(configs []Config) []Config {
+	var capVal, gbVal *string
+	for i := range configs {
+		switch configs[i].ConfigKey {
+		case "user_initial_capacity":
+			v := configs[i].Value
+			capVal = &v
+		case "default_storage_gb":
+			v := configs[i].Value
+			gbVal = &v
 		}
 	}
-	return nil
+	if capVal != nil {
+		gb := "0"
+		if f, err := strconv.ParseFloat(strings.TrimSpace(*capVal), 64); err == nil && f > 0 {
+			gb = strconv.FormatFloat(f/(1024*1024*1024), 'f', -1, 64)
+		}
+		if gbVal == nil {
+			configs = append(configs, Config{ConfigKey: "default_storage_gb", Value: gb, Description: "默认存储空间(GB)"})
+		} else {
+			for i := range configs {
+				if configs[i].ConfigKey == "default_storage_gb" {
+					configs[i].Value = gb
+				}
+			}
+		}
+	} else if gbVal != nil {
+		capacity := "0"
+		if f, err := strconv.ParseFloat(strings.TrimSpace(*gbVal), 64); err == nil && f > 0 {
+			capacity = strconv.FormatInt(int64(f*1024*1024*1024), 10)
+		}
+		configs = append(configs, Config{ConfigKey: "user_initial_capacity", Value: capacity, Description: "新注册用户默认存储空间(字节,0表示无限制,默认5GiB)"})
+	}
+	return configs
 }
 
 func InitConfigTable(db *gorm.DB) error {
@@ -198,6 +256,10 @@ var defaultConfigs = []Config{
 	{ConfigKey: "antihotlink_domains", Value: "", Description: "防盗链允许的域名列表（逗号分隔）"},
 	{ConfigKey: "antihotlink_allow_empty", Value: "true", Description: "是否允许空Referer"},
 	{ConfigKey: "user_initial_capacity", Value: "5368709120", Description: "新注册用户默认存储空间(字节,0表示无限制,默认5GiB)"},
+	{ConfigKey: "app_name", Value: "Slink", Description: "站点名称"},
+	{ConfigKey: "site_description", Value: "个人图床", Description: "站点描述"},
+	{ConfigKey: "site_notice", Value: "", Description: "站点公告"},
+	{ConfigKey: "icp_no", Value: "", Description: "ICP备案号"},
 }
 
 // GetDefaultUserCapacityBytes 读取"新注册用户默认存储空间"配置(单位:字节)
@@ -205,6 +267,12 @@ var defaultConfigs = []Config{
 func GetDefaultUserCapacityBytes(db *gorm.DB) uint64 {
 	val, err := GetConfigValue(db, "user_initial_capacity")
 	if err != nil {
+		// 兼容只配了 default_storage_gb 的存量库
+		if gb, gerr := GetConfigValue(db, "default_storage_gb"); gerr == nil {
+			if f, ferr := strconv.ParseFloat(strings.TrimSpace(gb), 64); ferr == nil && f > 0 {
+				return uint64(f * 1024 * 1024 * 1024)
+			}
+		}
 		return 0
 	}
 	f, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
@@ -216,11 +284,17 @@ func GetDefaultUserCapacityBytes(db *gorm.DB) uint64 {
 
 // InitDefaultConfigs 检查并初始化默认配置
 func InitDefaultConfigs(db *gorm.DB) error {
-	var count int64
-	db.Model(&Config{}).Count(&count)
-	if count == 0 {
-		for _, cfg := range defaultConfigs {
-			if err := db.Create(&cfg).Error; err != nil {
+	// 逐键补齐缺失的默认配置：存量库升级后新增的键（如站点信息）
+	// 也能落库，已有值不覆盖。
+	for _, cfg := range defaultConfigs {
+		var existing Config
+		res := db.Where("config_key = ?", cfg.ConfigKey).Limit(1).Find(&existing)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			row := cfg
+			if err := db.Create(&row).Error; err != nil {
 				return err
 			}
 		}
@@ -238,6 +312,10 @@ var PublicConfigKeys = map[string]bool{
 	"guest_upload":       true,
 	"email_verify":       true,
 	"default_storage_gb": true,
+	"app_name":           true,
+	"site_description":   true,
+	"site_notice":        true,
+	"icp_no":             true,
 }
 
 // FilterPublicConfigs 从全部配置中筛出公开白名单内的项。

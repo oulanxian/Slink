@@ -2,6 +2,7 @@ package api
 
 import (
 	"Slink/model"
+	"encoding/json"
 	"net/http"
 	"strconv"
 
@@ -25,7 +26,13 @@ func GetUploadPolicyGroups(c *gin.Context) {
 	result := make([]GroupWithStats, 0, len(groups))
 	for _, g := range groups {
 		var count int64
-		model.DB.Model(&model.User{}).Where("policy_group_id = ?", g.ID).Count(&count)
+		if g.IsDefault == 1 {
+			// 未分配策略组的用户（policy_group_id=0）实际生效的是默认组，
+			// 统计时并入默认组，否则保存/分配后用户数看起来忽多忽少。
+			model.DB.Model(&model.User{}).Where("policy_group_id = ? OR policy_group_id = 0", g.ID).Count(&count)
+		} else {
+			model.DB.Model(&model.User{}).Where("policy_group_id = ?", g.ID).Count(&count)
+		}
 		result = append(result, GroupWithStats{UploadPolicyGroup: g, UserCount: count})
 	}
 	c.JSON(http.StatusOK, gin.H{"status": true, "data": result})
@@ -87,9 +94,9 @@ func UpdateUploadPolicyGroup(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Name        string             `json:"name"`
-		Description string             `json:"description"`
-		Config      *model.GroupConfig `json:"config"`
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Config      json.RawMessage `json:"config"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "参数错误"})
@@ -99,18 +106,24 @@ func UpdateUploadPolicyGroup(c *gin.Context) {
 		existing.Name = body.Name
 	}
 	existing.Description = body.Description
-	if body.Config != nil {
-		if err := model.ValidateGroupConfig(body.Config); err != nil {
+	if len(body.Config) > 0 && string(body.Config) != "null" {
+		cfg, err := mergeGroupConfig(existing.ToGroupConfig(), body.Config)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "参数错误"})
+			return
+		}
+		if err := model.ValidateGroupConfig(cfg); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
 			return
 		}
-		model.NormalizeWatermarkConfig(body.Config.WatermarkConfigs)
-		existing.SetGroupConfig(body.Config)
+		model.NormalizeWatermarkConfig(cfg.WatermarkConfigs)
+		existing.SetGroupConfig(cfg)
 	}
 	if err := model.UpdateUploadPolicyGroup(model.DB, existing); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存失败"})
 		return
 	}
+	syncLegacyGlobalPolicy(existing)
 	c.JSON(http.StatusOK, gin.H{"status": true, "message": "保存成功"})
 }
 
@@ -161,6 +174,7 @@ func SetDefaultPolicyGroup(c *gin.Context) {
 	// 设置当前策略组为默认
 	g.IsDefault = 1
 	model.DB.Save(g)
+	syncLegacyGlobalPolicy(g)
 	c.JSON(http.StatusOK, gin.H{"status": true, "message": "已设为默认策略组"})
 }
 
@@ -209,25 +223,70 @@ func GetUploadPolicy(c *gin.Context) {
 
 // UpdateUploadPolicy 更新默认策略组的上传策略（兼容）
 func UpdateUploadPolicy(c *gin.Context) {
-	var body model.GroupConfig
-	if err := c.ShouldBindJSON(&body); err != nil {
+	var raw json.RawMessage
+	if err := c.ShouldBindJSON(&raw); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数错误"})
 		return
 	}
-	if err := model.ValidateGroupConfig(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
-		return
-	}
-	model.NormalizeWatermarkConfig(body.WatermarkConfigs)
 	defaultGroup, err := model.GetDefaultUploadPolicyGroup(model.DB)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "默认策略组不存在"})
 		return
 	}
-	defaultGroup.SetGroupConfig(&body)
+	cfg, err := mergeGroupConfig(defaultGroup.ToGroupConfig(), raw)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数错误"})
+		return
+	}
+	if err := model.ValidateGroupConfig(cfg); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+		return
+	}
+	model.NormalizeWatermarkConfig(cfg.WatermarkConfigs)
+	defaultGroup.SetGroupConfig(cfg)
 	if err := model.UpdateUploadPolicyGroup(model.DB, defaultGroup); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存失败"})
 		return
 	}
+	syncLegacyGlobalPolicy(defaultGroup)
 	c.JSON(http.StatusOK, gin.H{"status": true, "message": "保存成功"})
+}
+
+// mergeGroupConfig 把请求 JSON 合并到现有策略上：请求未携带的字段
+// （如前端表单不发送的 image_save_format/quality、原图保护、缓存 TTL、
+// 限流窗口）保留原值，不被零值清掉；显式携带的字段（含 0/null）尊重原值。
+func mergeGroupConfig(existing *model.GroupConfig, raw json.RawMessage) (*model.GroupConfig, error) {
+	base, err := json.Marshal(existing)
+	if err != nil {
+		return nil, err
+	}
+	merged := map[string]json.RawMessage{}
+	if err := json.Unmarshal(base, &merged); err != nil {
+		return nil, err
+	}
+	incoming := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &incoming); err != nil {
+		return nil, err
+	}
+	for k, v := range incoming {
+		merged[k] = v
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	var cfg model.GroupConfig
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// syncLegacyGlobalPolicy 默认策略组保存后同步旧单例表（兼容镜像），
+// 避免任何仍读旧表的路径拿到过期值。策略组始终是唯一数据源。
+func syncLegacyGlobalPolicy(g *model.UploadPolicyGroup) {
+	if g == nil || g.IsDefault != 1 {
+		return
+	}
+	_ = model.SaveGlobalUploadPolicyFromGroupConfig(model.DB, g.ToGroupConfig())
 }

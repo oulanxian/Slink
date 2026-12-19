@@ -207,8 +207,8 @@ func healthCheck(c *gin.Context) {
 func getBaseConfig(c *gin.Context) {
 	res, err := model.GetPublicConfigs(model.DB)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取配置失败", "data": nil})
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "读取配置失败", "msg": "读取配置失败", "data": nil})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"code": 200, "msg": "success", "data": res})
+	c.JSON(http.StatusOK, gin.H{"code": 200, "message": "success", "msg": "success", "data": res})
 }

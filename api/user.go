@@ -236,13 +236,22 @@ func Login(c *gin.Context) {
 	})
 }
 
+// capacityOrDefault 管理员建用户未填容量时用系统默认容量
+// （与自助注册同一口径 user_initial_capacity），显式传值（含 0=无限制）尊重原值。
+func capacityOrDefault(capacity *uint) uint {
+	if capacity != nil {
+		return *capacity
+	}
+	return uint(model.GetDefaultUserCapacityBytes(model.DB))
+}
+
 // CreateUser 创建用户（管理员功能）
 func CreateUser(c *gin.Context) {
 	var req struct {
 		Account  string `json:"account" binding:"required"`
 		Name     string `json:"name" binding:"required"`
 		Password string `json:"password" binding:"required,min=6"`
-		Capacity uint   `json:"capacity"`
+		Capacity *uint  `json:"capacity"` // 缺省用系统默认容量；显式 0 表示无限制
 		IsAdmin  int    `json:"is_admin"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -283,7 +292,7 @@ func CreateUser(c *gin.Context) {
 		GroupID:       1,
 		PolicyGroupID: defaultPolicyGroupID,
 		IsAdmin:       uint(req.IsAdmin),
-		Capacity:      req.Capacity,
+		Capacity:      capacityOrDefault(req.Capacity),
 		Configs:       configJSON,
 		RegisteredIP:  c.ClientIP(),
 	}
@@ -311,7 +320,7 @@ func GetUsers(c *gin.Context) {
 
 	users, err := model.GetAllUsers(model.DB)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户列表失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户列表失败", "error": "获取用户列表失败"})
 		return
 	}
 
@@ -359,13 +368,13 @@ func GetUser(c *gin.Context) {
 	userIDStr := c.Param("id")
 	userID, err := strconv.ParseUint(userIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的用户ID", "error": "无效的用户ID"})
 		return
 	}
 
 	user, err := model.GetUserByID(model.DB, uint(userID))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"status": false, "message": "用户不存在", "error": "用户不存在"})
 		return
 	}
 
@@ -394,13 +403,13 @@ func UpdateUser(c *gin.Context) {
 	userIDStr := c.Param("id")
 	userID, err := strconv.ParseUint(userIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的用户ID", "error": "无效的用户ID"})
 		return
 	}
 
 	existing, err := model.GetUserByID(model.DB, uint(userID))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"status": false, "message": "用户不存在", "error": "用户不存在"})
 		return
 	}
 
@@ -414,7 +423,7 @@ func UpdateUser(c *gin.Context) {
 		GroupID  *uint  `json:"group_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "参数错误: " + err.Error(), "error": "参数错误: " + err.Error()})
 		return
 	}
 
@@ -451,14 +460,14 @@ func UpdateUser(c *gin.Context) {
 		}
 		hash, err := utils.HashPassword(req.Password)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "密码处理失败"})
+			c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "密码处理失败", "error": "密码处理失败"})
 			return
 		}
 		existing.Password = hash
 	}
 
 	if err := model.UpdateUser(model.DB, existing); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新用户失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "更新用户失败", "error": "更新用户失败"})
 		return
 	}
 
@@ -487,19 +496,19 @@ func DeleteUser(c *gin.Context) {
 	userIDStr := c.Param("id")
 	userID, err := strconv.ParseUint(userIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的用户ID", "error": "无效的用户ID"})
 		return
 	}
 
 	// 检查是否为管理员用户
 	user, err := model.GetUserByID(model.DB, uint(userID))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"status": false, "message": "用户不存在", "error": "用户不存在"})
 		return
 	}
 
 	if user.IsAdmin == 1 {
-		c.JSON(http.StatusForbidden, gin.H{"error": "不能删除管理员用户"})
+		c.JSON(http.StatusForbidden, gin.H{"status": false, "message": "不能删除管理员用户", "error": "不能删除管理员用户"})
 		return
 	}
 
@@ -509,7 +518,7 @@ func DeleteUser(c *gin.Context) {
 	// 与单图删除共用 deleteImageAndMaybeFile（去重共享文件有其他引用时不删）。
 	var images []model.Images
 	if err := model.DB.Where("user_id = ?", user.ID).Find(&images).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户图片失败，未删除用户"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "查询用户图片失败，未删除用户", "error": "查询用户图片失败，未删除用户"})
 		return
 	}
 	imageIDs := make([]uint, 0, len(images))
@@ -578,7 +587,7 @@ func GetUserImages(c *gin.Context) {
 	userIDStr := c.Param("id")
 	userID, err := strconv.ParseUint(userIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的用户ID", "error": "无效的用户ID"})
 		return
 	}
 
@@ -596,7 +605,7 @@ func GetUserImages(c *gin.Context) {
 	// 分页获取用户的图片列表（此前忽略 page/limit 全量返回）
 	images, total, err := model.GetImagesByUserIDPaginated(model.DB, uint(userID), page, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取图片列表失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取图片列表失败", "error": "获取图片列表失败"})
 		return
 	}
 
@@ -612,12 +621,12 @@ func GetUserImages(c *gin.Context) {
 		if !cached {
 			st, err := model.GetStrategyForStoredImage(model.DB, img.StrategyID)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+				c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
 				return
 			}
-			cfg, err := strategyUtilsConfigFromModel(st)
+			cfg, err := strategyUtilsConfigFromModel(c, st)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+				c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
 				return
 			}
 			entry = &strategyEntry{config: cfg, isLocal: strategyIsLocal(st)}
@@ -659,13 +668,13 @@ func GetUserStats(c *gin.Context) {
 	// 获取用户总数
 	totalUsers, err := model.GetUserCount(model.DB)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户总数失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户总数失败", "error": "获取用户总数失败"})
 		return
 	}
 
 	var adminCount int64
 	if err := model.DB.Model(&model.User{}).Where("is_admin = ?", 1).Count(&adminCount).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取管理员用户数失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取管理员用户数失败", "error": "获取管理员用户数失败"})
 		return
 	}
 
@@ -687,14 +696,14 @@ func GetCurrentUser(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
@@ -705,20 +714,24 @@ func GetCurrentUser(c *gin.Context) {
 		userConfig = model.GetDefaultUserConfig()
 	}
 
-	// 获取用户可用的存储策略：管理员全部，普通用户只看已分配的
-	var visibleStrategies []model.Strategies
-	if user.IsAdmin == 1 {
-		visibleStrategies, err = model.GetAllStrategies(model.DB)
-	} else {
-		visibleStrategies, err = model.GetUserStrategies(model.DB, user.ID)
-		if err != nil || len(visibleStrategies) == 0 {
-			// 如果用户没有分配任何策略，回退到全部策略
-			visibleStrategies, err = model.GetAllStrategies(model.DB)
-		}
-	}
+	// 获取用户可用的存储策略：与上传校验同一口径（availableStrategyIDs）——
+	// 管理员全部；普通用户仅已分配的；未分配任何策略时仅默认策略。
+	// 此前未分配时回退全部策略，前端能选到上传必失败的策略。
+	allStrategies, err := model.GetAllStrategies(model.DB)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
 		return
+	}
+	availableIDs, err := availableStrategyIDs(model.DB, user)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
+		return
+	}
+	visibleStrategies := make([]model.Strategies, 0, len(allStrategies))
+	for _, st := range allStrategies {
+		if availableIDs[st.ID] {
+			visibleStrategies = append(visibleStrategies, st)
+		}
 	}
 	strategies := make([]StrategyInfo, 0, len(visibleStrategies))
 	for _, strategy := range visibleStrategies {

@@ -32,6 +32,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { shareAPI } from '../../api'
+import { copyText } from '../../utils/copy'
 import { useMessage } from '../../composables/useMessage'
 
 const route = useRoute()
@@ -75,10 +76,10 @@ async function load() {
 
 async function copy() {
   try {
-    await navigator.clipboard.writeText(imageUrl.value)
+    await copyText(imageUrl.value)
     toast.success('直链已复制')
   } catch {
-    toast.error('复制失败')
+    toast.error('复制失败，请长按/选中直链手动复制')
   }
 }
 

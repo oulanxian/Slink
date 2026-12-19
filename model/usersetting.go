@@ -18,8 +18,9 @@ type UserConfig struct {
 	DefaultPermission int `json:"default_permission"`
 
 	// 粘贴图片后的动作 (Action after pasting an image) - 前端处理
-	// 0: 直接上传 (Direct upload)
-	// 1: 等待上传 (Wait for upload)
+	// 最终约定（与前端 BasicSettings 文案、UploadPage 行为一致）：
+	// 1: 直接上传 (Direct upload)
+	// 0: 等待上传 (Wait for upload，粘贴后停留在队列手动点上传)
 	PastedAction int `json:"pasted_action"`
 
 	// 是否自动清除预览图片 (Whether to automatically clear preview images) - 前端处理
@@ -31,8 +32,8 @@ type UserConfig struct {
 // 配置常量定义
 const (
 	// 粘贴动作常量
-	PASTED_ACTION_DIRECT_UPLOAD = 0 // 直接上传
-	PASTED_ACTION_WAIT_UPLOAD   = 1 // 等待上传
+	PASTED_ACTION_DIRECT_UPLOAD = 1 // 直接上传
+	PASTED_ACTION_WAIT_UPLOAD   = 0 // 等待上传
 
 	// 默认策略常量
 	DEFAULT_STRATEGY_LOCAL = 1 // 本地存储
@@ -49,10 +50,10 @@ const (
 // GetDefaultUserConfig 获取默认用户配置
 func GetDefaultUserConfig() UserConfig {
 	return UserConfig{
-		PastedAction:       1, // 1: 等待上传
-		DefaultStrategy:    1, // 1: 本地存储
-		DefaultPermission:  0, // 0: 公开
-		IsAutoClearPreview: 0, // 0: 否
+		PastedAction:       PASTED_ACTION_DIRECT_UPLOAD, // 新用户默认粘贴直接上传（与前端默认一致）
+		DefaultStrategy:    1,                           // 1: 本地存储
+		DefaultPermission:  0,                           // 0: 公开
+		IsAutoClearPreview: 0,                           // 0: 否
 	}
 }
 
@@ -181,7 +182,7 @@ func (c *UserConfig) ValidateConfig() error {
 // ExampleUsage 示例用法
 // 默认配置对应UI中的设置：
 // {
-//     "pasted_action": 1,           // 等待上传 (Wait for upload) - 前端处理
+//     "pasted_action": 1,           // 直接上传 (Direct upload) - 前端处理
 //     "default_strategy": 1,        // 本地存储 (Local Storage) - 后台处理
 //     "default_permission": 0,      // 公开 (Public) - 后台处理
 //     "is_auto_clear_preview": 0    // 否 (No) - 前端处理

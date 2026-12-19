@@ -23,7 +23,7 @@ func RequireOldPasswordForChange() gin.HandlerFunc {
 		}
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
 		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+			c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数错误", "error": "请求参数错误"})
 			c.Abort()
 			return
 		}
@@ -57,13 +57,13 @@ func RequireOldPasswordForChange() gin.HandlerFunc {
 		rawID, exists := c.Get("userID")
 		userID, ok := rawID.(uint)
 		if !exists || !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 			c.Abort()
 			return
 		}
 		user, err := model.GetUserByID(model.DB, userID)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户不存在或已失效"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户不存在或已失效", "error": "用户不存在或已失效"})
 			c.Abort()
 			return
 		}

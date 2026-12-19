@@ -88,6 +88,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/request'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { adminAPI } from '../../api'
@@ -208,12 +209,16 @@ const handleDelete = async (user: any) => {
       if (index !== -1) {
         users.value.splice(index, 1)
       }
-      toast.success('删除成功')
+      // 后端 warning/warnings：记录已删但部分物理文件清理失败等，必须展示
+      const warn = (response.data as any).warning
+        || ((response.data as any).warnings || []).join('；')
+      if (warn) toast.warning(`用户已删除，但有警告：${warn}`)
+      else toast.success('删除成功')
     } else {
-      toast.error(`删除失败: ${response.data.message}`)
+      toast.error(`删除失败: ${response.data.message || '未知错误'}`)
     }
   } catch (error: any) {
-    toast.error(`删除失败: ${error.response?.data?.message || error.message}`)
+    toast.error(`删除失败: ${errorMessage(error, '未知错误')}`)
   }
 }
 </script>

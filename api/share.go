@@ -188,9 +188,14 @@ func GetShare(c *gin.Context) {
 			Password string `json:"password"`
 		}
 
-		if err := c.ShouldBindJSON(&requestData); err != nil {
+		// 无密码访问（空 body / {} / 未带 password）：返回明确的
+		// password_required 标识让前端弹密码框。不用 401（前端拦截器会
+		// 误判会话过期踢回首页），且不消耗密码失败次数、不触发限流。
+		_ = c.ShouldBindJSON(&requestData)
+		if requestData.Password == "" {
 			c.JSON(http.StatusBadRequest, gin.H{
 				"status":  false,
+				"code":    "password_required",
 				"message": "需要密码",
 				"data": gin.H{
 					"password_required": true,
@@ -207,9 +212,15 @@ func GetShare(c *gin.Context) {
 		}
 		if !utils.CheckPassword(share.Password, requestData.Password) {
 			utils.RecordAuthFailure(c.ClientIP(), "share:"+shareCode)
-			c.JSON(http.StatusUnauthorized, gin.H{
+			// 密码错误用 403 + 明确 code，不用 401，避免前端拦截器
+			// 把分享密码错误误判为登录会话过期。
+			c.JSON(http.StatusForbidden, gin.H{
 				"status":  false,
+				"code":    "password_incorrect",
 				"message": "密码错误",
+				"data": gin.H{
+					"password_required": true,
+				},
 			})
 			return
 		}
@@ -235,7 +246,7 @@ func GetShare(c *gin.Context) {
 		return
 	}
 
-	utilsConfig, err := strategyUtilsConfigFromModel(strategy)
+	utilsConfig, err := strategyUtilsConfigFromModel(c, strategy)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  false,

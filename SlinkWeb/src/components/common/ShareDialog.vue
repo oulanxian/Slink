@@ -10,11 +10,11 @@
         <div class="field-row">
           <div class="field-col">
             <label class="field-label">有效期（小时，0=永久）</label>
-            <input v-model.number="expiresIn" type="number" min="0" class="field-input" />
+            <input v-model.number="expiresIn" type="number" min="0" step="1" class="field-input" />
           </div>
           <div class="field-col">
             <label class="field-label">最大查看次数（0=不限）</label>
-            <input v-model.number="maxViews" type="number" min="0" class="field-input" />
+            <input v-model.number="maxViews" type="number" min="0" step="1" class="field-input" />
           </div>
         </div>
         <div class="share-actions">
@@ -43,6 +43,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { shareAPI } from '../../api'
+import { copyText } from '../../utils/copy'
 import { useMessage } from '../../composables/useMessage'
 
 const props = defineProps<{ imageId: number; imageName: string }>()
@@ -65,6 +66,10 @@ function absoluteShareUrl(raw: string, code?: string): string {
 
 async function create() {
   if (busy.value) return
+  if (!Number.isInteger(expiresIn.value) || !Number.isInteger(maxViews.value)) {
+    toast.warning('有效期和查看次数必须是整数')
+    return
+  }
   if (expiresIn.value < 0 || maxViews.value < 0) {
     toast.warning('有效期和查看次数不能为负数')
     return
@@ -93,10 +98,10 @@ async function create() {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    await copyText(text)
     toast.success('链接已复制')
   } catch {
-    toast.error('复制失败，请手动复制')
+    toast.error('复制失败，请长按/选中链接手动复制')
   }
 }
 </script>

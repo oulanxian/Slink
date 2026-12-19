@@ -20,7 +20,7 @@
         <div class="form-section">
           <div class="form-group">
             <label class="form-label">*总容量(MB)</label>
-            <input type="number" v-model.number="formData.capacity" class="form-input" placeholder="请输入容量限制" min="0" />
+            <input type="number" v-model.number="formData.capacity" class="form-input" placeholder="请输入容量限制" min="0" step="0.01" />
             <small class="form-hint">0 表示无限制</small>
           </div>
         </div>
@@ -107,7 +107,7 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { adminAPI, systemAPI } from '../../api'
-import { http } from '../../utils/request'
+import { http, errorMessage } from '../../utils/request'
 import { useMessage } from '../../composables/useMessage'
 
 const route = useRoute()
@@ -214,7 +214,8 @@ const loadUser = async () => {
         account: userData.account ?? '',
         name: userData.name ?? '',
         // 后端 capacity 单位为字节，界面以 MB 展示
-        capacity: Math.round(Number((userData as any).capacity ?? 0) / (1024 * 1024)),
+        // 保留两位小数，避免 <0.5MB 被取整成 0=无限制、非整 MB 每次保存漂移
+        capacity: Math.round(Number((userData as any).capacity ?? 0) / (1024 * 1024) * 100) / 100,
         isAdmin: Number((userData as any).is_admin ?? 0) === 1
       })
       selectedPolicyGroupId.value = (userData as any).policy_group_id ?? 0
@@ -223,7 +224,7 @@ const loadUser = async () => {
       toast.error(`加载用户数据失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    const errorMsg = error.response?.data?.error || error.message || '未知错误'
+    const errorMsg = errorMessage(error, '未知错误')
     toast.error(`加载用户数据失败: ${errorMsg}`)
   } finally {
     loading.value = false
@@ -304,7 +305,7 @@ const handleSave = async () => {
 
     router.push('/admin/users')
   } catch (error: any) {
-    const errorMsg = error.response?.data?.error || error.message || '未知错误'
+    const errorMsg = errorMessage(error, '未知错误')
     toast.error(`保存失败: ${errorMsg}`)
   } finally {
     loading.value = false

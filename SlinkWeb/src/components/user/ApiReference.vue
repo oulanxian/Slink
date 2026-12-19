@@ -70,6 +70,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useMessage } from '@/composables/useMessage'
+import { copyText } from '@/utils/copy'
 
 const { toast } = useMessage()
 const origin = ref('')
@@ -83,7 +84,7 @@ const apiRoot = computed(() => {
   if (base && String(base).trim() !== '') {
     return String(base).replace(/\/$/, '')
   }
-  return origin.value ? `${origin.value}/api` : '/api'
+  return origin.value || ''
 })
 
 const exampleLogin = computed(() => {
@@ -102,10 +103,10 @@ const exampleUpload = computed(() => {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    await copyText(text)
     toast.success('已复制')
   } catch {
-    toast.error('复制失败')
+    toast.error('复制失败，请手动复制')
   }
 }
 
@@ -116,7 +117,7 @@ const groups: Group[] = [
   {
     title: '初始化与公开（无 Bearer）',
     rows: [
-      { method: 'GET', path: '/api/init/status', desc: '是否已初始化、站长账号名（admin_account）' },
+      { method: 'GET', path: '/api/init/status', desc: '是否已初始化' },
       { method: 'POST', path: '/api/init/setup', desc: '首次部署初始化（仅未初始化时）' },
       { method: 'POST', path: '/api/init/test-db', desc: '测试数据库连接（向导用）' },
       { method: 'GET', path: '/api/base_config', desc: '公开基础配置项列表' },
@@ -156,15 +157,15 @@ const groups: Group[] = [
   {
     title: '个人访问令牌（需 JWT）',
     rows: [
-      { method: 'POST', path: '/api/tokens', desc: '创建 PAT，body: { "api_name": "名称" }' },
-      { method: 'GET', path: '/api/tokens', desc: '列出 PAT' },
+      { method: 'POST', path: '/api/tokens/', desc: '创建 PAT，body: { "api_name": "名称" }' },
+      { method: 'GET', path: '/api/tokens/', desc: '列出 PAT' },
       { method: 'DELETE', path: '/api/tokens/:id', desc: '删除 PAT' },
     ],
   },
   {
     title: '分享（需 JWT）',
     rows: [
-      { method: 'POST', path: '/api/shares', desc: '创建分享' },
+      { method: 'POST', path: '/api/shares/', desc: '创建分享' },
       { method: 'GET', path: '/api/shares/my', desc: '我的分享' },
       { method: 'DELETE', path: '/api/shares/:id', desc: '删除分享' },
       { method: 'PUT', path: '/api/shares/:id/status', desc: '更新分享状态' },

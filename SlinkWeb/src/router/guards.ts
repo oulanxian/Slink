@@ -29,7 +29,11 @@ export function setupRouterGuards(router: Router) {
     const userStore = useUserStore()
     if (!userStore.isLoggedIn) userStore.initUserFromStorage()
 
-    if (userStore.isLoggedIn) {
+    // 公开路由不拉用户信息：token 过期时点分享链接/404/首页不能被踢回登录页
+    const isPublicRoute =
+      to.path === '/' || to.path.startsWith('/share/') || to.name === 'not-found'
+
+    if (userStore.isLoggedIn && !isPublicRoute) {
       try {
         await userStore.getUserInfo()
       } catch (error: any) {

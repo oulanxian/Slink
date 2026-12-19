@@ -38,7 +38,7 @@ func acquireUploadSlot(c *gin.Context) (release func(), ok bool) {
 	case <-c.Request.Context().Done():
 		return nil, false
 	case <-time.After(30 * time.Second):
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "上传并发已满，请稍后重试"})
+		c.JSON(http.StatusTooManyRequests, gin.H{"status": false, "message": "上传并发已满，请稍后重试", "error": "上传并发已满，请稍后重试"})
 		return nil, false
 	}
 }
@@ -78,11 +78,11 @@ func validatePolicySuffix(policy *model.GroupConfig, ext string) bool {
 func validateUploadContent(c *gin.Context, policy *model.GroupConfig, data []byte, filename string) bool {
 	ext := strings.ToLower(path.Ext(strings.ReplaceAll(filename, "\\", "/")))
 	if !validatePolicySuffix(policy, ext) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件类型"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "不支持的文件类型", "error": "不支持的文件类型"})
 		return false
 	}
 	if _, _, _, err := utils.ValidateImageContent(data, ext); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return false
 	}
 	return true
@@ -370,10 +370,9 @@ func checkUserCapacity(c *gin.Context, user *model.User, incomingBytes int64) bo
 	var used int64
 	model.DB.Model(&model.Images{}).Where("user_id = ?", user.ID).Select("COALESCE(SUM(size), 0)").Scan(&used)
 	if used+incomingBytes > int64(user.Capacity) {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": fmt.Sprintf("存储空间不足（已用 %s / 上限 %s）",
-				formatBytesShort(used), formatBytesShort(int64(user.Capacity))),
-		})
+		msg := fmt.Sprintf("存储空间不足（已用 %s / 上限 %s）",
+			formatBytesShort(used), formatBytesShort(int64(user.Capacity)))
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": msg, "error": msg})
 		return false
 	}
 	return true
@@ -458,16 +457,16 @@ func attemptDedupUpload(c *gin.Context, md5Str string, user *model.User, originN
 	model.SetImagePermissionFromUserConfig(rec, userConfig)
 
 	if err := model.CreateImage(model.DB, rec); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return true
 	}
 	if err := model.IncrementUserImageCount(model.DB, user.ID); err != nil {
 		// 计数失败不影响上传结果
 	}
 
-	utilsConfig, err := strategyUtilsConfigForStoredImage(model.DB, existing)
+	utilsConfig, err := strategyUtilsConfigForStoredImage(c, model.DB, existing)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
 		return true
 	}
 	pathname := normalizePathnameForLinks(existing.Path)
@@ -589,7 +588,7 @@ func checkMD5Duplicate(db *gorm.DB, md5 string) (*model.Images, error) {
 	return img, nil
 }
 
-func strategyUtilsConfigFromModel(strategy *model.Strategies) (*utils.StrategyConfig, error) {
+func strategyUtilsConfigFromModel(c *gin.Context, strategy *model.Strategies) (*utils.StrategyConfig, error) {
 	sc, err := model.GetStrategyConfig(strategy)
 	if err != nil {
 		return nil, err
@@ -598,6 +597,7 @@ func strategyUtilsConfigFromModel(strategy *model.Strategies) (*utils.StrategyCo
 	if baseURL == "" {
 		baseURL = strings.TrimSpace(sc.Domain)
 	}
+	baseURL = rewriteLoopbackStrategyURL(c, baseURL, strategyIsLocal(strategy))
 	return &utils.StrategyConfig{
 		URL:      baseURL,
 		Root:     sc.Root,
@@ -606,12 +606,72 @@ func strategyUtilsConfigFromModel(strategy *model.Strategies) (*utils.StrategyCo
 	}, nil
 }
 
-func strategyUtilsConfigForStoredImage(db *gorm.DB, img *model.Images) (*utils.StrategyConfig, error) {
+func strategyUtilsConfigForStoredImage(c *gin.Context, db *gorm.DB, img *model.Images) (*utils.StrategyConfig, error) {
 	st, err := model.GetStrategyForStoredImage(db, img.StrategyID)
 	if err != nil {
 		return nil, err
 	}
-	return strategyUtilsConfigFromModel(st)
+	return strategyUtilsConfigFromModel(c, st)
+}
+
+// rewriteLoopbackStrategyURL 本地策略的访问地址若还是默认的
+// http://127.0.0.1:8080/static（或 localhost/空），部署到公网域名/IP 后
+// 生成的链接会全部裂图。此时按当前请求的 scheme+Host 动态拼，
+// 管理员在后台填了真实域名则原样尊重。
+// 取舍：Host 头可被伪造，但这里只影响返回给请求者本人的链接展示，
+// 不参与鉴权/签名（签名只签路径），伪造只会让自己拿到错链接。
+// Host 不合法时退回相对路径 /static，浏览器内仍可访问。
+func rewriteLoopbackStrategyURL(c *gin.Context, rawURL string, isLocal bool) string {
+	if !isLocal || c == nil || c.Request == nil {
+		return rawURL
+	}
+	rawURL = strings.TrimSpace(rawURL)
+	path := "/static"
+	if rawURL != "" {
+		u, err := url.Parse(rawURL)
+		if err != nil || u.Host == "" {
+			return rawURL
+		}
+		if !isLoopbackHost(u.Hostname()) {
+			return rawURL
+		}
+		if u.Path != "" && u.Path != "/" {
+			path = strings.TrimSuffix(u.Path, "/")
+		}
+	}
+	host := strings.TrimSpace(c.Request.Host)
+	if !isValidLinkHost(host) {
+		return path
+	}
+	scheme := "http"
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + host + path
+}
+
+func isLoopbackHost(hostname string) bool {
+	h := strings.ToLower(strings.TrimSpace(hostname))
+	if h == "localhost" || h == "::1" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+// isValidLinkHost 只允许 hostname[:port] / [ipv6][:port] 形态，
+// 拒绝含空格、斜杠、@、控制字符的 Host，防链接注入。
+func isValidLinkHost(host string) bool {
+	if host == "" || len(host) > 255 {
+		return false
+	}
+	if strings.ContainsAny(host, " \t\r\n/@\\?#") {
+		return false
+	}
+	u := &url.URL{Scheme: "http", Host: host}
+	return u.Hostname() != ""
 }
 
 // privateLinkTTL 私有图签名链接有效期（列表/上传响应；分享接口按分享剩余时长另算）
@@ -693,15 +753,6 @@ func normalizePathnameForLinks(path string) string {
 	return pathname
 }
 
-func readGlobalUploadPolicy(c *gin.Context) (*model.GroupConfig, bool) {
-	pol, err := model.GetGlobalUploadPolicy(model.DB)
-	if err != nil {
-		c.JSON(500, gin.H{"error": "读取全局上传策略失败"})
-		return nil, false
-	}
-	return pol, true
-}
-
 // readUserUploadPolicy 读取用户所属上传策略组的配置（优先用户策略组，否则默认策略组，否则全局策略）
 func readUserUploadPolicy(c *gin.Context, user *model.User) (*model.GroupConfig, bool) {
 	pg, err := model.GetUploadPolicyGroupOfUser(model.DB, user)
@@ -716,8 +767,26 @@ func readUserUploadPolicy(c *gin.Context, user *model.User) (*model.GroupConfig,
 	if err == nil {
 		return pol, true
 	}
-	c.JSON(500, gin.H{"error": "未找到上传策略配置"})
+	c.JSON(500, gin.H{"status": false, "message": "未找到上传策略配置", "error": "未找到上传策略配置"})
 	return nil, false
+}
+
+// enforceUploadRateLimit 按用户生效策略组的限流窗口（limit_per_*）
+// 检查并记录一次上传；超限返回 429。窗口为 0 表示不限。
+// 此前限流字段从未被上传路径调用，管理页改了不生效。
+func enforceUploadRateLimit(c *gin.Context, user *model.User, policy *model.GroupConfig) bool {
+	cfg := &utils.GroupConfig{
+		LimitPerMinute: policy.LimitPerMinute,
+		LimitPerHour:   policy.LimitPerHour,
+		LimitPerDay:    policy.LimitPerDay,
+		LimitPerWeek:   policy.LimitPerWeek,
+		LimitPerMonth:  policy.LimitPerMonth,
+	}
+	if err := utils.CheckRateLimit(user.ID, cfg); err != nil {
+		c.JSON(http.StatusTooManyRequests, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
+		return false
+	}
+	return true
 }
 
 // createImageRecordWithDedup 创建图片记录（含MD5去重逻辑，事务内检查+插入）。

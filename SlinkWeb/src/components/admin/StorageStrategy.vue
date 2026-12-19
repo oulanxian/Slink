@@ -52,7 +52,7 @@
             <td>{{ strategy.id }}</td>
             <td>{{ strategy.name }}</td>
             <td>
-              <span class="driver-badge">{{ strategy.key }}</span>
+              <span class="driver-badge">{{ driverName(strategy) }}</span>
             </td>
             <td>{{ strategy.image_count }}</td>
             <td>
@@ -109,10 +109,27 @@ interface StorageStrategy {
   name: string
   introduction: string
   key: string
-  configs: string
+  // 与详情接口一致：configs 为对象（密钥已脱敏）
+  configs: Record<string, unknown>
   image_count: number
   total_size: number
   used_size_mb: number
+}
+
+const driverLabels: Record<string, string> = {
+  local: '本地', ftp: 'FTP', sftp: 'SFTP', oss: '阿里云 OSS', cos: '腾讯云 COS',
+  qiniu: '七牛云', webdav: 'WebDAV', s3: 'AWS S3', minio: 'MinIO', upyun: '又拍云'
+}
+const legacyKeyTypes: Record<string, string> = {
+  '1': 'local', '2': 'ftp', '3': 'sftp', '4': 'oss', '5': 'cos',
+  '6': 'qiniu', '7': 'webdav', '8': 's3', '9': 'minio', '10': 'upyun'
+}
+// 驱动名优先取 configs.storage_type，其次旧数字 key / 新 key 的类型前缀
+const driverName = (strategy: StorageStrategy) => {
+  const fromConfigs = typeof strategy.configs?.storage_type === 'string'
+    ? strategy.configs.storage_type.toLowerCase() : ''
+  const type = fromConfigs || legacyKeyTypes[strategy.key] || strategy.key.split('-')[0].toLowerCase()
+  return driverLabels[type] || type || strategy.key
 }
 
 // 储存策略数据
@@ -124,9 +141,9 @@ const loadStrategies = async () => {
   try {
     const response = await systemAPI.getStorageStrategies()
     if (response.data && response.data.status) {
-      strategies.value = response.data.data || []
+      strategies.value = (response.data.data || []) as unknown as StorageStrategy[]
     } else {
-      toast.error(`加载策略失败: ${response.data?.message || '未知错误'}`)
+      toast.error(`加载策略失败: ${response.data?.message || (response.data as any)?.error || '未知错误'}`)
     }
   } catch (error) {
     toast.error('加载策略失败，请检查网络连接')
@@ -195,7 +212,7 @@ const handleDelete = async (strategy: any) => {
       await loadStrategies()
       toast.success('删除成功！')
     } else {
-      toast.error(`删除失败: ${response.data?.message || '未知错误'}`)
+      toast.error(`删除失败: ${response.data?.message || (response.data as any)?.error || '未知错误'}`)
     }
   } catch (error: any) {
     const errorMsg = error.response?.data?.error || error.message || '未知错误'

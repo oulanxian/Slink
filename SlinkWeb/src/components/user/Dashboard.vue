@@ -94,29 +94,28 @@
       </div>
     </div>
 
-    <!-- 最近活动 -->
+    <!-- 最近上传（真实数据） -->
     <div class="recent-activity">
-      <h2 class="section-title">最近活动</h2>
-      <div class="activity-list">
-        <div class="activity-item">
-          <div class="activity-icon">
-            <i class="fa fa-upload text-green-500"></i>
-          </div>
-          <div class="activity-content">
-            <div class="activity-title">上传了新图片</div>
-            <div class="activity-time">2小时前</div>
-          </div>
-        </div>
-        
-        <div class="activity-item">
-          <div class="activity-icon">
+      <h2 class="section-title">最近上传</h2>
+      <div v-if="recentImages.length === 0" class="activity-empty">
+        {{ loading ? '加载中…' : '暂无图片，去上传第一张吧' }}
+      </div>
+      <div v-else class="activity-list">
+        <router-link
+          v-for="img in recentImages"
+          :key="img.id"
+          to="/admin/images"
+          class="activity-item"
+        >
+          <img v-if="img.thumb" :src="img.thumb" :alt="img.name" class="activity-thumb" />
+          <div v-else class="activity-icon">
             <i class="fa fa-image text-blue-500"></i>
           </div>
           <div class="activity-content">
-            <div class="activity-title">图片管理</div>
-            <div class="activity-time">1天前</div>
+            <div class="activity-title">{{ img.name }}</div>
+            <div class="activity-time">{{ img.time }}</div>
           </div>
-        </div>
+        </router-link>
       </div>
     </div>
   </PageLayout>
@@ -125,7 +124,11 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import PageLayout from '../admin/PageLayout.vue'
-import { userAPI } from '../../api'
+import { userAPI, imageAPI } from '../../api'
+import { useMessage } from '../../composables/useMessage'
+import { errorMessage } from '../../utils/request'
+
+const { toast } = useMessage()
 
 // 响应式数据
 const dashboardData = ref({
@@ -148,16 +151,30 @@ const formatStorageSize = (sizeInMB: number): string => {
   }
 }
 
-// 获取仪表盘数据
+const recentImages = ref<Array<{ id: number; name: string; thumb: string; time: string }>>([])
+
+// 获取仪表盘数据 + 最近上传（真实图片列表，不再写死假活动）
 const fetchDashboardData = async () => {
   loading.value = true
   try {
-    const response = await userAPI.getDashboardData()
+    const [response, listRes] = await Promise.all([
+      userAPI.getDashboardData(),
+      imageAPI.getImageList(1, 5).catch(() => null),
+    ])
     if (response.data.status) {
       dashboardData.value = response.data.data.dashboard
     } else {
+      toast.error(response.data.message || '加载仪表盘数据失败')
     }
+    const list: any[] = listRes?.data?.status && Array.isArray(listRes.data.data) ? listRes.data.data : []
+    recentImages.value = list.map((img: any) => ({
+      id: img.id,
+      name: img.origin_name || img.pathname || '图片',
+      thumb: String(img.links?.thumbnail_url || img.links?.url || '').replace(/\\/g, '/'),
+      time: img.created_at ? new Date(img.created_at).toLocaleString('zh-CN') : '',
+    }))
   } catch (error) {
+    toast.error(errorMessage(error, '加载仪表盘数据失败'))
   } finally {
     loading.value = false
   }
@@ -398,4 +415,7 @@ onMounted(() => {
   color: #6b7280;
   font-weight: 400;
 }
+.activity-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
+.activity-empty { color: #9ca3af; font-size: 14px; padding: 16px 0; }
+a.activity-item { text-decoration: none; color: inherit; }
 </style> 

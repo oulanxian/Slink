@@ -14,20 +14,20 @@ func AdminAuthMiddleware() gin.HandlerFunc {
 		rawID, exists := c.Get("userID")
 		userID, isUint := rawID.(uint)
 		if !exists || !isUint {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 			c.Abort()
 			return
 		}
 
 		user, err := GetCachedUser(userID)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户不存在或已失效"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户不存在或已失效", "error": "用户不存在或已失效"})
 			c.Abort()
 			return
 		}
 
 		if user.IsAdmin != 1 {
-			c.JSON(http.StatusForbidden, gin.H{"error": "无管理员权限"})
+			c.JSON(http.StatusForbidden, gin.H{"status": false, "message": "无管理员权限", "error": "无管理员权限"})
 			c.Abort()
 			return
 		}

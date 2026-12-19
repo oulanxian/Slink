@@ -51,10 +51,7 @@ func NewSFTPStorage(cfg *Config) (*SFTPStorage, error) {
 	}
 
 	// 连接 SSH
-	addr := cfg.Endpoint
-	if addr == "" {
-		addr = "localhost:22"
-	}
+	addr := normalizeHostPort(cfg.Endpoint, "sftp", "22")
 
 	sshClient, err := ssh.Dial("tcp", addr, config)
 	if err != nil {

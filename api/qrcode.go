@@ -53,7 +53,7 @@ func GenerateQRCode(c *gin.Context) {
 		return
 	}
 
-	utilsConfig, err := strategyUtilsConfigForStoredImage(model.DB, image)
+	utilsConfig, err := strategyUtilsConfigForStoredImage(c, model.DB, image)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  false,
@@ -140,7 +140,7 @@ func GenerateQRCodeBase64(c *gin.Context) {
 		return
 	}
 
-	utilsConfig, err := strategyUtilsConfigForStoredImage(model.DB, image)
+	utilsConfig, err := strategyUtilsConfigForStoredImage(c, model.DB, image)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  false,

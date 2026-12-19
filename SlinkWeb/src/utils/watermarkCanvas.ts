@@ -56,18 +56,22 @@ async function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
-async function ensureFontLoaded(fontFile: string, family: string): Promise<void> {
+/** 加载自定义水印字体；失败返回 false 降级系统字体（默认 2.ttf 多数部署并不存在，不能因此整图传不了） */
+async function ensureFontLoaded(fontFile: string, family: string): Promise<boolean> {
   const f = fontFile.trim()
-  if (!f) return
-  // 字体加载失败必须报错，不能静默用后备字体冒充配置效果
+  if (!f) return false
   const face = new FontFace(family, `url(${staticUrl(f)})`)
   try {
     await face.load()
   } catch {
-    throw new Error(`水印字体加载失败：${f}（请确认文件可通过 /static/ 访问）`)
+    return false
   }
   document.fonts.add(face)
+  return true
 }
+
+/** 历史默认水印文字写死了他人域名，视为未配置，用站点名兜底 */
+const LEGACY_PLACEHOLDER_TEXTS = new Set(['image.darkmagic.site', 'img.intplg.com'])
 
 /**
  * 按全局策略中的 watermark_configs 在浏览器端叠加水印，返回可上传的 File。
@@ -77,7 +81,8 @@ async function ensureFontLoaded(fontFile: string, family: string): Promise<void>
 export async function watermarkedFileFromPolicy(
   file: File,
   policy: GroupPolicyLike,
-  textOverride?: string
+  textOverride?: string,
+  fallbackText?: string
 ): Promise<File> {
   const wc = policy.watermark_configs
   const driver = String(wc?.driver ?? 'font').toLowerCase()
@@ -133,8 +138,9 @@ export async function watermarkedFileFromPolicy(
     const d = wc?.drivers?.font
     if (!d) throw new Error('水印配置缺少文字驱动参数（drivers.font）')
     {
-      const text = textOverride != null && textOverride !== '' ? textOverride : String(d.text ?? '')
-      if (!text) throw new Error('水印配置缺少文字内容（drivers.font.text）')
+      let text = textOverride != null && textOverride !== '' ? textOverride : String(d.text ?? '').trim()
+      if (!text || LEGACY_PLACEHOLDER_TEXTS.has(text)) text = (fallbackText || '').trim()
+      if (!text) throw new Error('水印配置缺少文字内容（drivers.font.text），请在上传策略里填写或手动输入覆盖文字')
       {
         const color = String(d.color ?? '#ffffff')
         const size = Number(d.size) || 24
@@ -143,11 +149,11 @@ export async function watermarkedFileFromPolicy(
         const my = Number(d.y) || 0
         const fontFile = d.font != null ? String(d.font) : ''
         const family = 'CustomWmFont'
-        await ensureFontLoaded(fontFile, family)
+        const fontLoaded = await ensureFontLoaded(fontFile, family)
 
         ctx.save()
         ctx.textBaseline = 'top'
-        ctx.font = `${size}px ${family}, sans-serif`
+        ctx.font = fontLoaded ? `${size}px ${family}, sans-serif` : `${size}px sans-serif`
         ctx.fillStyle = color
         const metrics = ctx.measureText(text)
         const tw = metrics.width

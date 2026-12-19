@@ -158,7 +158,16 @@
           <input
             type="password"
             v-model="formData.ftpPassword"
-            placeholder="请输入密码"
+            :placeholder="secretPlaceholder('password')"
+            class="form-input"
+          >
+        </div>
+        <div v-if="formData.storageType === 'sftp'" class="form-group">
+          <label class="form-label">主机密钥指纹 (可选)</label>
+          <input
+            type="text"
+            v-model="formData.hostKeyFingerprint"
+            placeholder="SHA256:xxxx，留空保留原值/不校验"
             class="form-input"
           >
         </div>
@@ -198,7 +207,7 @@
           <input
             type="password"
             v-model="formData.webdavPassword"
-            placeholder="请输入密码"
+            :placeholder="secretPlaceholder('password')"
             class="form-input"
           >
         </div>
@@ -229,7 +238,7 @@
           <input
             type="password"
             v-model="formData.ossAccessKeySecret"
-            placeholder="请输入 AccessKey Secret"
+            :placeholder="secretPlaceholder('access_key_secret')"
             class="form-input"
           >
         </div>
@@ -278,7 +287,7 @@
           <input
             type="password"
             v-model="formData.cosSecretKey"
-            placeholder="请输入 SecretKey"
+            :placeholder="secretPlaceholder('secret_key')"
             class="form-input"
           >
         </div>
@@ -327,7 +336,7 @@
           <input
             type="password"
             v-model="formData.qiniuSecretKey"
-            placeholder="请输入 SecretKey"
+            :placeholder="secretPlaceholder('secret_key')"
             class="form-input"
           >
         </div>
@@ -378,7 +387,7 @@
           <input
             type="password"
             v-model="formData.s3SecretAccessKey"
-            placeholder="请输入 Secret Access Key"
+            :placeholder="secretPlaceholder('secret_access_key')"
             class="form-input"
           >
         </div>
@@ -445,7 +454,7 @@
           <input
             type="password"
             v-model="formData.minioSecretKey"
-            placeholder="请输入 Secret Key"
+            :placeholder="secretPlaceholder('secret_key')"
             class="form-input"
           >
         </div>
@@ -503,7 +512,7 @@
           <input
             type="password"
             v-model="formData.upyunPassword"
-            placeholder="请输入操作员密码"
+            :placeholder="secretPlaceholder('password')"
             class="form-input"
           >
         </div>
@@ -564,6 +573,7 @@ const formData = reactive({
   ftpUsername: '',
   ftpPassword: '',
   ftpPath: '/',
+  hostKeyFingerprint: '',
   // WebDAV
   webdavUrl: '',
   webdavUsername: '',
@@ -607,6 +617,13 @@ const formData = reactive({
   upyunPassword: '',
   upyunPath: ''
 })
+
+// 编辑时保留的原始配置与 key：保存时合并，未改的键/密钥不丢失
+const originalConfigs = ref<Record<string, any>>({})
+const originalKey = ref('')
+const configuredSecrets = ref<string[]>([])
+const secretPlaceholder = (key: string) =>
+  isEditing.value && configuredSecrets.value.includes(key) ? '已保存，留空不修改' : '请输入'
 
 // 表单验证错误
 const errors = reactive<{
@@ -654,21 +671,19 @@ const loadStrategyData = async () => {
       formData.name = strategy.name
       formData.description = strategy.introduction || ''
 
-      // 映射存储策略类型
+      originalConfigs.value = configs
+      originalKey.value = strategy.key || ''
+      configuredSecrets.value = Array.isArray(configs._secrets_configured) ? configs._secrets_configured : []
+
+      // 映射存储策略类型：优先 configs.storage_type，其次旧数字 key / 新 key 前缀
       const keyToTypeMap: { [key: string]: string } = {
-        '1': 'local',
-        '2': 'ftp',
-        '3': 'sftp',
-        '4': 'oss',
-        '5': 'cos',
-        '6': 'qiniu',
-        '7': 'webdav',
-        '8': 's3',
-        '9': 'minio',
-        '10': 'upyun'
+        '1': 'local', '2': 'ftp', '3': 'sftp', '4': 'oss', '5': 'cos',
+        '6': 'qiniu', '7': 'webdav', '8': 's3', '9': 'minio', '10': 'upyun'
       }
-      formData.storageType = keyToTypeMap[strategy.key] || strategy.key
-      formData.accessUrl = configs.url || ''
+      formData.storageType = (typeof configs.storage_type === 'string' && configs.storage_type)
+        || keyToTypeMap[strategy.key]
+        || String(strategy.key || '').split('-')[0]
+      formData.accessUrl = configs.url || configs.domain || ''
       formData.urlQueries = configs.queries && typeof configs.queries === 'object'
         ? Object.entries(configs.queries).map(([k, v]) => `${k}=${v}`).join('&')
         : (typeof configs.queries === 'string' ? configs.queries : '')
@@ -678,57 +693,60 @@ const loadStrategyData = async () => {
 
       // 根据存储类型加载特定配置
       if (formData.storageType === 'ftp' || formData.storageType === 'sftp') {
-        formData.ftpHost = configs.host || ''
-        formData.ftpPort = configs.port || (formData.storageType === 'ftp' ? 21 : 22)
-        formData.ftpUsername = configs.username || ''
-        formData.ftpPassword = configs.password || ''
-        formData.ftpPath = configs.path || '/'
+        const endpointHost = String(configs.endpoint || '').replace(/^(ftp|sftp):\/\//, '')
+        const hostPort = endpointHost.match(/^(.*):(\d+)$/)
+        formData.ftpHost = configs.host || (hostPort ? hostPort[1] : endpointHost)
+        formData.ftpPort = Number(configs.port) || (hostPort ? Number(hostPort[2]) : (formData.storageType === 'ftp' ? 21 : 22))
+        formData.ftpUsername = configs.username || configs.access_key || ''
+        formData.ftpPassword = configs.password || configs.secret_key || ''
+        formData.ftpPath = configs.path || configs.base_path || '/'
+        formData.hostKeyFingerprint = configs.host_key_fingerprint || configs.extra?.host_key_fingerprint || ''
       } else if (formData.storageType === 'webdav') {
-        formData.webdavUrl = configs.webdav_url || ''
-        formData.webdavUsername = configs.username || ''
-        formData.webdavPassword = configs.password || ''
-        formData.webdavPath = configs.path || '/'
+        formData.webdavUrl = configs.webdav_url || configs.endpoint || ''
+        formData.webdavUsername = configs.username || configs.access_key || ''
+        formData.webdavPassword = configs.password || configs.secret_key || ''
+        formData.webdavPath = configs.path || configs.base_path || '/'
       } else if (formData.storageType === 'oss') {
-        formData.ossAccessKeyId = configs.access_key_id || ''
-        formData.ossAccessKeySecret = configs.access_key_secret || ''
+        formData.ossAccessKeyId = configs.access_key_id || configs.access_key || ''
+        formData.ossAccessKeySecret = configs.access_key_secret || configs.secret_key || ''
         formData.ossBucket = configs.bucket || ''
         formData.ossEndpoint = configs.endpoint || ''
-        formData.ossPath = configs.path || ''
+        formData.ossPath = configs.path || configs.base_path || ''
       } else if (formData.storageType === 'cos') {
-        formData.cosSecretId = configs.secret_id || ''
+        formData.cosSecretId = configs.secret_id || configs.access_key || ''
         formData.cosSecretKey = configs.secret_key || ''
         formData.cosBucket = configs.bucket || ''
         formData.cosRegion = configs.region || ''
-        formData.cosPath = configs.path || ''
+        formData.cosPath = configs.path || configs.base_path || ''
       } else if (formData.storageType === 'qiniu') {
         formData.qiniuAccessKey = configs.access_key || ''
         formData.qiniuSecretKey = configs.secret_key || ''
         formData.qiniuBucket = configs.bucket || ''
         formData.qiniuRegion = configs.region || ''
-        formData.qiniuPath = configs.path || ''
+        formData.qiniuPath = configs.path || configs.base_path || ''
       } else if (formData.storageType === 's3') {
-        formData.s3AccessKeyId = configs.access_key_id || ''
-        formData.s3SecretAccessKey = configs.secret_access_key || ''
+        formData.s3AccessKeyId = configs.access_key_id || configs.access_key || ''
+        formData.s3SecretAccessKey = configs.secret_access_key || configs.secret_key || ''
         formData.s3Bucket = configs.bucket || ''
         formData.s3Region = configs.region || ''
         formData.s3Endpoint = configs.endpoint || ''
-        formData.s3Path = configs.path || ''
+        formData.s3Path = configs.path || configs.base_path || ''
       } else if (formData.storageType === 'minio') {
         formData.minioEndpoint = configs.endpoint || ''
         formData.minioAccessKey = configs.access_key || ''
         formData.minioSecretKey = configs.secret_key || ''
         formData.minioBucket = configs.bucket || ''
         formData.minioUseSSL = configs.use_ssl !== false
-        formData.minioPath = configs.path || ''
+        formData.minioPath = configs.path || configs.base_path || ''
       } else if (formData.storageType === 'upyun') {
         formData.upyunBucket = configs.bucket || ''
-        formData.upyunOperator = configs.operator || ''
-        formData.upyunPassword = configs.password || ''
-        formData.upyunPath = configs.path || ''
+        formData.upyunOperator = configs.operator || configs.access_key || ''
+        formData.upyunPassword = configs.password || configs.secret_key || ''
+        formData.upyunPath = configs.path || configs.base_path || ''
       }
 
     } else {
-      toast.error(`加载策略失败: ${response.data?.message || '未知错误'}`)
+      toast.error(`加载策略失败: ${response.data?.message || (response.data as any)?.error || '未知错误'}`)
     }
   } catch (error: any) {
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
@@ -854,6 +872,60 @@ const parseQueries = (text: string): Record<string, string> | null => {
   return Object.keys(out).length ? out : null
 }
 
+// 按存储类型校验必填项（编辑时已保存的密钥可留空=保留原值）
+const validateRequired = (): string[] => {
+  const missing: string[] = []
+  const need = (label: string, value: unknown, secretKey?: string) => {
+    const empty = value === null || value === undefined || String(value).trim() === ''
+    if (empty && !(secretKey && isEditing.value && configuredSecrets.value.includes(secretKey))) {
+      missing.push(label)
+    }
+  }
+  const t = formData.storageType
+  if (t === 'ftp' || t === 'sftp') {
+    need('服务器地址', formData.ftpHost)
+    if (!Number.isInteger(Number(formData.ftpPort)) || Number(formData.ftpPort) < 1 || Number(formData.ftpPort) > 65535) {
+      missing.push('端口(1-65535)')
+    }
+    need('用户名', formData.ftpUsername)
+    need('密码', formData.ftpPassword, 'password')
+  } else if (t === 'webdav') {
+    need('WebDAV 服务器地址', formData.webdavUrl)
+    need('用户名', formData.webdavUsername)
+    need('密码', formData.webdavPassword, 'password')
+  } else if (t === 'oss') {
+    need('AccessKey ID', formData.ossAccessKeyId)
+    need('AccessKey Secret', formData.ossAccessKeySecret, 'access_key_secret')
+    need('Bucket 名称', formData.ossBucket)
+    need('Endpoint', formData.ossEndpoint)
+  } else if (t === 'cos') {
+    need('SecretId', formData.cosSecretId)
+    need('SecretKey', formData.cosSecretKey, 'secret_key')
+    need('Bucket 名称', formData.cosBucket)
+    need('地域', formData.cosRegion)
+  } else if (t === 'qiniu') {
+    need('AccessKey', formData.qiniuAccessKey)
+    need('SecretKey', formData.qiniuSecretKey, 'secret_key')
+    need('Bucket 名称', formData.qiniuBucket)
+    need('存储区域', formData.qiniuRegion)
+  } else if (t === 's3') {
+    need('Access Key ID', formData.s3AccessKeyId)
+    need('Secret Access Key', formData.s3SecretAccessKey, 'secret_access_key')
+    need('Bucket 名称', formData.s3Bucket)
+    need('Region', formData.s3Region)
+  } else if (t === 'minio') {
+    need('Endpoint', formData.minioEndpoint)
+    need('Access Key', formData.minioAccessKey)
+    need('Secret Key', formData.minioSecretKey, 'secret_key')
+    need('Bucket 名称', formData.minioBucket)
+  } else if (t === 'upyun') {
+    need('服务名称', formData.upyunBucket)
+    need('操作员账号', formData.upyunOperator)
+    need('操作员密码', formData.upyunPassword, 'password')
+  }
+  return missing
+}
+
 // 表单提交
 const handleSubmit = async () => {
   validateField('name')
@@ -864,17 +936,30 @@ const handleSubmit = async () => {
     toast.warning('请检查表单填写是否正确')
     return
   }
+  const missing = validateRequired()
+  if (missing.length) {
+    toast.warning(`以下必填项不能为空：${missing.join('、')}`)
+    return
+  }
 
   isSubmitting.value = true
 
   try {
-    // 基础配置
+    // 基础配置：编辑时以原始配置为底合并，表单外键不丢失；
+    // 密钥留空时删掉该键，后端合并时保留原值。
     const configs: any = {
+      ...(isEditing.value ? originalConfigs.value : {}),
+      storage_type: formData.storageType,
       url: formData.accessUrl,
+      domain: formData.accessUrl,
       root: formData.customPath || '/',
-      // 后端 queries 是 map[string]string，把 k=v&k2=v2 文本解析成对象
       queries: parseQueries(formData.urlQueries),
       auth_type: '1'
+    }
+    delete configs._secrets_configured
+    const setSecret = (keys: string[], value: string) => {
+      if (value) keys.forEach(k => { configs[k] = value })
+      else keys.forEach(k => { delete configs[k] })
     }
 
     if (formData.storageType === 'local') {
@@ -884,69 +969,79 @@ const handleSubmit = async () => {
 
     // 根据存储类型添加特定配置
     if (formData.storageType === 'ftp' || formData.storageType === 'sftp') {
-      configs.host = formData.ftpHost
-      configs.port = formData.ftpPort
+      configs.host = formData.ftpHost.trim()
+      configs.port = Number(formData.ftpPort)
+      configs.endpoint = `${configs.host}:${configs.port}`
       configs.username = formData.ftpUsername
-      configs.password = formData.ftpPassword
+      configs.access_key = formData.ftpUsername
+      setSecret(['password', 'secret_key'], formData.ftpPassword)
       configs.path = formData.ftpPath
+      configs.base_path = formData.ftpPath
+      if (formData.storageType === 'sftp' && formData.hostKeyFingerprint.trim()) {
+        configs.host_key_fingerprint = formData.hostKeyFingerprint.trim()
+      }
     } else if (formData.storageType === 'webdav') {
       configs.webdav_url = formData.webdavUrl
+      configs.endpoint = formData.webdavUrl
       configs.username = formData.webdavUsername
-      configs.password = formData.webdavPassword
+      configs.access_key = formData.webdavUsername
+      setSecret(['password', 'secret_key'], formData.webdavPassword)
       configs.path = formData.webdavPath
+      configs.base_path = formData.webdavPath
     } else if (formData.storageType === 'oss') {
       configs.access_key_id = formData.ossAccessKeyId
-      configs.access_key_secret = formData.ossAccessKeySecret
+      configs.access_key = formData.ossAccessKeyId
+      setSecret(['access_key_secret', 'secret_key'], formData.ossAccessKeySecret)
       configs.bucket = formData.ossBucket
       configs.endpoint = formData.ossEndpoint
       configs.path = formData.ossPath
+      configs.base_path = formData.ossPath
     } else if (formData.storageType === 'cos') {
       configs.secret_id = formData.cosSecretId
-      configs.secret_key = formData.cosSecretKey
+      configs.access_key = formData.cosSecretId
+      setSecret(['secret_key'], formData.cosSecretKey)
       configs.bucket = formData.cosBucket
       configs.region = formData.cosRegion
       configs.path = formData.cosPath
+      configs.base_path = formData.cosPath
     } else if (formData.storageType === 'qiniu') {
       configs.access_key = formData.qiniuAccessKey
-      configs.secret_key = formData.qiniuSecretKey
+      setSecret(['secret_key'], formData.qiniuSecretKey)
       configs.bucket = formData.qiniuBucket
       configs.region = formData.qiniuRegion
       configs.path = formData.qiniuPath
+      configs.base_path = formData.qiniuPath
     } else if (formData.storageType === 's3') {
       configs.access_key_id = formData.s3AccessKeyId
-      configs.secret_access_key = formData.s3SecretAccessKey
+      configs.access_key = formData.s3AccessKeyId
+      setSecret(['secret_access_key', 'secret_key'], formData.s3SecretAccessKey)
       configs.bucket = formData.s3Bucket
       configs.region = formData.s3Region
       configs.endpoint = formData.s3Endpoint
       configs.path = formData.s3Path
+      configs.base_path = formData.s3Path
     } else if (formData.storageType === 'minio') {
       configs.endpoint = formData.minioEndpoint
       configs.access_key = formData.minioAccessKey
-      configs.secret_key = formData.minioSecretKey
+      setSecret(['secret_key'], formData.minioSecretKey)
       configs.bucket = formData.minioBucket
       configs.use_ssl = formData.minioUseSSL
       configs.path = formData.minioPath
+      configs.base_path = formData.minioPath
     } else if (formData.storageType === 'upyun') {
       configs.bucket = formData.upyunBucket
       configs.operator = formData.upyunOperator
-      configs.password = formData.upyunPassword
+      configs.access_key = formData.upyunOperator
+      setSecret(['password', 'secret_key'], formData.upyunPassword)
       configs.path = formData.upyunPath
+      configs.base_path = formData.upyunPath
     }
 
-    // 映射存储策略类型到key
-    const typeToKeyMap: { [key: string]: string } = {
-      'local': '1',
-      'ftp': '2',
-      'sftp': '3',
-      'oss': '4',
-      'cos': '5',
-      'qiniu': '6',
-      'webdav': '7',
-      's3': '8',
-      'minio': '9',
-      'upyun': '10'
-    }
-    const strategyKey = typeToKeyMap[formData.storageType] || formData.storageType
+    // key 必须唯一（同类型可建多个）：创建时生成 类型-时间-随机，
+    // 编辑时保留原 key；后端也会对空/旧数字/冲突 key 自动生成。
+    const strategyKey = isEditing.value && originalKey.value
+      ? originalKey.value
+      : `${formData.storageType}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
   const requestData = {
     name: formData.name,
@@ -969,7 +1064,7 @@ const handleSubmit = async () => {
       // 返回上一页并刷新数据
       router.push('/admin/storage')
     } else {
-      toast.error(`操作失败: ${response.data?.message || '未知错误'}`)
+      toast.error(`操作失败: ${response.data?.message || (response.data as any)?.error || '未知错误'}`)
     }
   } catch (error: any) {
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
