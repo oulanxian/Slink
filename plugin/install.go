@@ -43,7 +43,10 @@ func (m *Manager) Install(ctx context.Context, id string, req InstallRequest) (S
 	case local != "":
 		sourceDesc = "local_path"
 	default:
-		if entry, ok := CatalogEntry(id); ok && entry.DownloadURL != "" {
+		if bundled := m.bundledSourceDir(id); bundled != "" {
+			local = bundled
+			sourceDesc = "bundled"
+		} else if entry, ok := CatalogEntry(id); ok && entry.DownloadURL != "" {
 			source = entry.DownloadURL
 			sourceDesc = "catalog"
 		} else if _, ok := CatalogEntry(id); ok {
@@ -369,4 +372,30 @@ func readManifestDir(dir string) (Manifest, error) {
 		return Manifest{}, errf(CodeInvalidManifest, "插件包根部缺少 manifest.json")
 	}
 	return ParseManifest(data)
+}
+
+// bundledSourceDir 查找随程序预置的插件源码目录，点安装即可用，无须手填路径。
+// 依次找：SLINK_PLUGIN_SRC_DIR/<id>、程序目录 plugins-src/<id> 与 plugins/<id>、
+// 当前目录同名、数据目录上一级 plugins-src/<id>。含 manifest.json 才算命中。
+func (m *Manager) bundledSourceDir(id string) string {
+	var candidates []string
+	if dir := strings.TrimSpace(os.Getenv("SLINK_PLUGIN_SRC_DIR")); dir != "" {
+		candidates = append(candidates, filepath.Join(dir, id))
+	}
+	if exe, err := os.Executable(); err == nil {
+		base := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(base, "plugins-src", id),
+			filepath.Join(base, "plugins", id))
+	}
+	candidates = append(candidates,
+		filepath.Join("plugins-src", id),
+		filepath.Join("plugins", id),
+		filepath.Join(m.DataDir, "..", "plugins-src", id))
+	for _, c := range candidates {
+		if st, err := os.Stat(filepath.Join(c, "manifest.json")); err == nil && !st.IsDir() {
+			return c
+		}
+	}
+	return ""
 }

@@ -2,6 +2,7 @@
   <PageLayout title="照片" description="按拍摄时间整理的时间线、回忆与智能相册" icon-class="fa fa-camera">
     <!-- 顶部入口：时间线 / 智能相册 / 重复图 -->
     <div class="photos-toolbar">
+      <div class="mobile-page-title">照片</div>
       <div class="view-tabs">
         <button type="button" :class="{ active: view === 'timeline' }" @click="showTimeline">
           <i class="fa fa-clock-o mr-1"></i>时间线
@@ -2028,5 +2029,31 @@ onUnmounted(() => {
     max-width: calc(100vw - 24px);
     overflow-x: auto;
   }
+}
+
+/* 移动端极简：只留搜索+chips+大图网格，管理控件隐藏 */
+@media (max-width: 768px) {
+  .photos-toolbar { gap: 8px; margin-bottom: 10px; }
+  .view-tabs, .nsfw-toggle, .similar-btn { display: none !important; }
+  .semantic-search { width: 100%; }
+  .section-title { display: none; }
+  .albums-section, .memories-section { margin-bottom: 10px; }
+  .album-chips { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; scrollbar-width: none; }
+  .album-chips::-webkit-scrollbar { display: none; }
+  .album-chip { flex: 0 0 auto; }
+  .memories-scroll { gap: 8px; }
+  .memory-card { flex-basis: 132px; }
+  .memory-card img, .memory-cover-empty { height: 84px; }
+  .date-group { margin-bottom: 14px; }
+  .date-title { font-size: 14px; margin: 0 0 6px; }
+  .date-count { display: none; }
+  .photo-grid { grid-template-columns: repeat(3, 1fr); gap: 2px; }
+  .photo-cell { border-radius: 4px; }
+  .empty-state { padding: 56px 0; }
+}
+
+.mobile-page-title { display: none; }
+@media (max-width: 768px) {
+  .mobile-page-title { display: block; width: 100%; font-size: 22px; font-weight: 700; color: #111827; }
 }
 </style>
