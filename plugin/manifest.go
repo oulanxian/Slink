@@ -165,10 +165,10 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, nil
 }
 
-// Catalog 是内置插件目录。六个 AI 插件包尚未发布，available=false 标注"即将推出"；
-// 管理器本身可安装任意符合契约的真实插件包（source_url / local_path）。
+// Catalog 是内置插件目录。六个 AI 插件均按需安装（available=true 表示已有插件包，
+// 仍可通过 source_url / local_path 安装任意符合契约的真实插件包）。
+// size/memory 为估算声明值，集成时按各插件实测校准。
 func Catalog() []Manifest {
-	soon := boolPtr(false)
 	return []Manifest{
 		{
 			ID: "semantic-search", Name: "向量语义搜索",
@@ -180,37 +180,37 @@ func Catalog() []Manifest {
 		{
 			ID: "face-cluster", Name: "人脸聚类",
 			Description: "自动识别并聚合相同人物，按人找照片",
-			Version:     "0.0.0", Capabilities: []string{"detect-faces", "cluster"},
-			SizeMB: 80, MemoryMB: 512, Arch: "any", Entry: "face-cluster",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"detect", "detect_batch", "persons", "person_images", "rename", "merge", "delete"},
+			SizeMB: 180, MemoryMB: 384, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
 			ID: "auto-tag", Name: "自动标签",
 			Description: "上传自动打标（猫/食物/建筑/文档等），含 NSFW 检测",
-			Version:     "0.0.0", Capabilities: []string{"tag"},
-			SizeMB: 100, MemoryMB: 512, Arch: "any", Entry: "auto-tag",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"tag", "tag_batch", "delete"},
+			SizeMB: 400, MemoryMB: 640, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
 			ID: "ocr", Name: "OCR 文字识别",
 			Description: "截图、票据、文档照片中的文字可搜索",
-			Version:     "0.0.0", Capabilities: []string{"ocr"},
-			SizeMB: 60, MemoryMB: 256, Arch: "any", Entry: "ocr",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"ocr", "ocr_batch", "search_text", "delete"},
+			SizeMB: 380, MemoryMB: 512, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
 			ID: "dewatermark", Name: "智能去水印",
 			Description: "AI 修复去除图片水印",
-			Version:     "0.0.0", Capabilities: []string{"dewatermark"},
-			SizeMB: 200, MemoryMB: 1024, Arch: "any", Entry: "dewatermark",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"inpaint", "detect_watermark"},
+			SizeMB: 360, MemoryMB: 512, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
 			ID: "upscale", Name: "AI 超分辨率",
 			Description: "AI 高清放大图片（Real-ESRGAN 类模型）",
-			Version:     "0.0.0", Capabilities: []string{"upscale"},
-			SizeMB: 150, MemoryMB: 1024, Arch: "any", Entry: "upscale",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"upscale"},
+			SizeMB: 180, MemoryMB: 1024, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 	}
 }

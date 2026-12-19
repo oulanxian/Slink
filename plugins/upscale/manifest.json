@@ -1,0 +1,1 @@
+{"arch":"any","available":true,"capabilities":["upscale"],"description":"AI 超分辨率放大（Real-ESRGAN general-x4v3）：老照片/小图 2x/4x 变清晰。首次启动自动下载约 5MB 模型与 Python 依赖，CPU 推理。","entry":"run.sh","health_path":"/health","id":"upscale","memory_mb":1024,"name":"超分","size_mb":180,"version":"0.1.0"}

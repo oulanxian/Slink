@@ -1,0 +1,11 @@
+# rapidocr-onnxruntime 本体由 plugin.py 以 --no-deps 单独安装
+# （其元数据依赖完整版 opencv-python，这里用 headless 版顶替，见 plugin.py 注释）。
+onnxruntime>=1.17,<2
+numpy>=1.26,<3
+pillow>=10,<13
+opencv-python-headless>=4.5.1.48,<6
+pyclipper>=1.2.0
+shapely>=1.7.1,!=2.0.4
+pyyaml
+six>=1.15.0
+tqdm

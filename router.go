@@ -135,6 +135,15 @@ func configurePhotoRoutes(apiGroup *gin.RouterGroup) {
 		photoGroup.GET("/albums/smart/:key/images", api.GetSmartAlbumImages)
 		photoGroup.GET("/duplicates", api.GetPhotoDuplicates)
 		photoGroup.GET("/search", api.SearchPhotos)
+		photoGroup.GET("/search_text", api.SearchPhotoText)
+		photoGroup.GET("/persons", api.GetPhotoPersons)
+		photoGroup.POST("/persons/merge", api.MergePersons)
+		photoGroup.GET("/persons/:id/images", api.GetPersonImages)
+		photoGroup.POST("/persons/:id/rename", api.RenamePerson)
+		photoGroup.GET("/tags", api.GetPhotoTags)
+		photoGroup.GET("/tags/:tag/images", api.GetTagImages)
+		photoGroup.POST("/:id/inpaint", api.InpaintPhoto)
+		photoGroup.POST("/:id/upscale", api.UpscalePhoto)
 		photoGroup.GET("/:id/similar", api.SimilarPhotos)
 		photoGroup.POST("/:id/favorite", api.TogglePhotoFavorite)
 	}
@@ -163,6 +172,7 @@ func configureAdminRoutes(apiGroup *gin.RouterGroup) {
 		adminGroup.GET("/images", api.AdminGetImages)
 		adminGroup.POST("/photos/backfill", api.BackfillPhotos)
 		adminGroup.POST("/photos/embed-backfill", api.EmbedBackfillPhotos)
+		adminGroup.POST("/photos/plugin-backfill", api.PluginBackfillPhotos)
 
 		adminGroup.GET("/users", api.GetUsers)
 		adminGroup.POST("/users", api.CreateUser)

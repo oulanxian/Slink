@@ -47,7 +47,7 @@ func (m *Manager) Install(ctx context.Context, id string, req InstallRequest) (S
 			source = entry.DownloadURL
 			sourceDesc = "catalog"
 		} else if _, ok := CatalogEntry(id); ok {
-			return Status{}, errf(CodeInstallFailed, "插件 %s 即将推出，尚无可下载的插件包", id)
+			return Status{}, errf(CodeInstallFailed, "插件 %s 尚无官方下载地址，安装须提供 source_url 或 local_path", id)
 		} else {
 			return Status{}, errf(CodePluginNotFound, "插件 %s 不在内置目录中，安装须提供 source_url 或 local_path", id)
 		}

@@ -1,0 +1,3 @@
+# 可选：仅模型不可用时的传统修复降级路径用（Telea）。
+# 装不上不影响 MI-GAN 模型路径，插件会自动改用纯 numpy 扩散填充。
+opencv-python-headless>=4.8,<5

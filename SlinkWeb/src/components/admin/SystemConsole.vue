@@ -181,6 +181,45 @@
           {{ embedding ? '处理中...' : '建立语义索引' }}
         </button>
       </div>
+      <div class="backfill-row">
+        <p class="backfill-hint">为存量图片做人脸识别并按人物聚类（需先在插件页安装并启动「人脸识别」插件）。新上传的图片会自动处理。</p>
+        <button
+          type="button"
+          class="backfill-btn"
+          :disabled="pluginBackfilling === 'face-cluster'"
+          @click="handlePluginBackfill('face-cluster', '人脸识别')"
+        >
+          <i v-if="pluginBackfilling === 'face-cluster'" class="fa fa-spinner fa-spin mr-1"></i>
+          <i v-else class="fa fa-user-o mr-1"></i>
+          {{ pluginBackfilling === 'face-cluster' ? '处理中...' : '人脸识别' }}
+        </button>
+      </div>
+      <div class="backfill-row">
+        <p class="backfill-hint">为存量图片自动打标签（需先在插件页安装并启动「自动标签」插件）。新上传的图片会自动处理。</p>
+        <button
+          type="button"
+          class="backfill-btn"
+          :disabled="pluginBackfilling === 'auto-tag'"
+          @click="handlePluginBackfill('auto-tag', '自动标签')"
+        >
+          <i v-if="pluginBackfilling === 'auto-tag'" class="fa fa-spinner fa-spin mr-1"></i>
+          <i v-else class="fa fa-tag mr-1"></i>
+          {{ pluginBackfilling === 'auto-tag' ? '处理中...' : '自动标签' }}
+        </button>
+      </div>
+      <div class="backfill-row">
+        <p class="backfill-hint">为存量图片做 OCR 文字识别，之后可在照片页按图中文字搜索（需先在插件页安装并启动「OCR 文字识别」插件）。新上传的图片会自动处理。</p>
+        <button
+          type="button"
+          class="backfill-btn"
+          :disabled="pluginBackfilling === 'ocr'"
+          @click="handlePluginBackfill('ocr', 'OCR 文字识别')"
+        >
+          <i v-if="pluginBackfilling === 'ocr'" class="fa fa-spinner fa-spin mr-1"></i>
+          <i v-else class="fa fa-font mr-1"></i>
+          {{ pluginBackfilling === 'ocr' ? '处理中...' : 'OCR 文字识别' }}
+        </button>
+      </div>
     </div>
 
     <!-- 软件信息 -->
@@ -217,6 +256,29 @@ import { errorMessage } from '../../utils/request'
 const { toast } = useMessage()
 const backfilling = ref(false)
 const embedding = ref(false)
+const pluginBackfilling = ref<string | null>(null)
+
+const handlePluginBackfill = async (plugin: 'face-cluster' | 'auto-tag' | 'ocr', label: string) => {
+  if (pluginBackfilling.value) return
+  pluginBackfilling.value = plugin
+  try {
+    const res = await photoAPI.pluginBackfill(plugin)
+    if (res.data?.status) {
+      const queued = res.data.data?.queued
+      toast.success(queued != null ? `已排队为 ${queued} 张图片做${label}` : `已开始${label}回填`)
+    } else {
+      toast.error(res.data?.message || `${label}回填失败`)
+    }
+  } catch (e: any) {
+    if (e?.response?.status === 503 || /unavailable/.test(String(e?.response?.data?.code || ''))) {
+      toast.error(`${label}插件未安装或未运行，请先到插件页安装并启动`)
+    } else {
+      toast.error(errorMessage(e, `${label}回填失败`))
+    }
+  } finally {
+    pluginBackfilling.value = null
+  }
+}
 
 const handleEmbedBackfill = async () => {
   if (embedding.value) return

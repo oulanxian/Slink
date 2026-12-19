@@ -411,7 +411,7 @@ export const shareAPI = {
     http.post<ApiResponse<any>>(`/api/share/${encodeURIComponent(code)}`, password ? { password } : {}),
 }
 
-// 照片智能（EXIF 时间线/回忆/智能相册/重复图）
+// 照片智能（EXIF 时间线/回忆/智能相册/重复图/人物/标签/OCR/去水印/超分）
 export interface PhotoItem {
   id: number
   url: string
@@ -422,6 +422,37 @@ export interface PhotoItem {
   height?: number
   /** 语义搜索相关度（0~1），仅搜索/相似结果有 */
   score?: number
+  /** OCR 文字搜索命中的片段，仅文字搜索结果有 */
+  snippet?: string
+  /** 敏感内容标记（nsfw 插件）；列表默认过滤，show_nsfw=1 才返回 */
+  is_nsfw?: boolean
+  nsfw_score?: number
+  /** 自动标签（auto-tag 插件），可能随列表返回 */
+  tags?: string[]
+}
+export interface PersonItem {
+  id: number
+  name: string
+  count: number
+  cover_url?: string
+  cover_image_id?: number
+}
+export interface TagItem {
+  tag: string
+  count: number
+}
+/** 去水印框选区域：相对原图的 0~1 归一化坐标 */
+export interface InpaintRegion {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+/** 列表类接口的敏感图开关：true 或 { showNsfw: true } 时传 show_nsfw=1 */
+export type PhotoListOptions = boolean | { showNsfw?: boolean } | undefined
+const nsfwParams = (opts: PhotoListOptions): Record<string, number> => {
+  const show = typeof opts === 'boolean' ? opts : !!opts?.showNsfw
+  return show ? { show_nsfw: 1 } : {}
 }
 export interface TimelineGroup {
   date: string
@@ -446,37 +477,79 @@ export interface DuplicateGroup {
   max_distance?: number
 }
 export const photoAPI = {
-  timeline: (limit = 100, before?: number) => {
-    const params: Record<string, number> = { limit }
+  timeline: (limit = 100, before?: number, opts?: PhotoListOptions) => {
+    const params: Record<string, number> = { limit, ...nsfwParams(opts) }
     if (before) params.before = before
     return http.get<ApiResponse<{ groups: TimelineGroup[]; has_more: boolean; next_before?: number }>>(
       '/api/photos/timeline',
       { params }
     )
   },
-  memories: () =>
-    http.get<ApiResponse<{ memories: PhotoMemory[] }>>('/api/photos/memories'),
-  smartAlbums: () =>
-    http.get<ApiResponse<{ albums: SmartAlbum[] }>>('/api/photos/albums/smart'),
-  smartAlbumImages: (key: string, page = 1, limit = 60) =>
-    http.get<ApiResponse<{ images: PhotoItem[]; total: number }>>(
+  memories: (opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ memories: PhotoMemory[] }>>('/api/photos/memories', { params: nsfwParams(opts) }),
+  smartAlbums: (opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ albums: SmartAlbum[] }>>('/api/photos/albums/smart', { params: nsfwParams(opts) }),
+  smartAlbumImages: (key: string, page = 1, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[]; total: number; page?: number; limit?: number }>>(
       `/api/photos/albums/smart/${encodeURIComponent(key)}/images`,
-      { params: { page, limit } }
+      { params: { page, limit, ...nsfwParams(opts) } }
     ),
-  duplicates: () =>
-    http.get<ApiResponse<{ groups: DuplicateGroup[] }>>('/api/photos/duplicates'),
+  duplicates: (opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ groups: DuplicateGroup[] }>>('/api/photos/duplicates', { params: nsfwParams(opts) }),
   /** 管理员：为存量图片回填 EXIF 元数据 */
   backfill: () =>
     http.post<ApiResponse<{ queued: number }>>('/api/admin/photos/backfill'),
   /** 文本语义搜索（需 semantic-search 插件运行中，否则 503 semantic_search_unavailable） */
-  search: (q: string, limit = 60) =>
-    http.get<ApiResponse<{ images: PhotoItem[] }>>('/api/photos/search', { params: { q, limit } }),
+  search: (q: string, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[] }>>('/api/photos/search', {
+      params: { q, limit, ...nsfwParams(opts) },
+    }),
   /** 以图搜图（同上） */
-  similar: (id: number, limit = 60) =>
-    http.get<ApiResponse<{ images: PhotoItem[] }>>(`/api/photos/${id}/similar`, { params: { limit } }),
+  similar: (id: number, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[] }>>(`/api/photos/${id}/similar`, {
+      params: { limit, ...nsfwParams(opts) },
+    }),
   /** 管理员：为存量图片建立语义索引 */
   embedBackfill: () =>
     http.post<ApiResponse<{ queued: number }>>('/api/admin/photos/embed-backfill'),
+  /** 人物列表（需 face-cluster 插件，否则 503） */
+  persons: (opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ persons: PersonItem[] }>>('/api/photos/persons', { params: nsfwParams(opts) }),
+  personImages: (id: number, page = 1, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[]; total: number; page: number; limit: number }>>(
+      `/api/photos/persons/${id}/images`,
+      { params: { page, limit, ...nsfwParams(opts) } }
+    ),
+  renamePerson: (id: number, name: string) =>
+    http.post<ApiResponse<{ id: number; name: string }>>(`/api/photos/persons/${id}/rename`, { name }),
+  mergePersons: (fromId: number, toId: number) =>
+    http.post<ApiResponse<any>>('/api/photos/persons/merge', { from_id: fromId, to_id: toId }),
+  /** 自动标签列表（需 auto-tag 插件，否则 503） */
+  tags: (opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ tags: TagItem[] }>>('/api/photos/tags', { params: nsfwParams(opts) }),
+  tagImages: (tag: string, page = 1, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[]; total: number; page: number; limit: number }>>(
+      `/api/photos/tags/${encodeURIComponent(tag)}/images`,
+      { params: { page, limit, ...nsfwParams(opts) } }
+    ),
+  /** OCR 文字搜索（需 ocr 插件，否则 503）；结果 PhotoItem 可能带 score/snippet */
+  searchText: (q: string, limit = 60, opts?: PhotoListOptions) =>
+    http.get<ApiResponse<{ images: PhotoItem[] }>>('/api/photos/search_text', {
+      params: { q, limit, ...nsfwParams(opts) },
+    }),
+  /** 去水印修复（需 dewatermark 插件）；regions 为相对原图 0~1 归一化坐标，结果已存为新图。不设超时 */
+  inpaint: (id: number, regions: InpaintRegion[]) =>
+    http.post<ApiResponse<{ image: PhotoItem }>>(`/api/photos/${id}/inpaint`, { regions }, { timeout: 0 }),
+  /** 超分辨率（需 upscale 插件）；结果已存为新图。不设超时 */
+  upscale: (id: number, scale: 2 | 4) =>
+    http.post<ApiResponse<{ image: PhotoItem }>>(`/api/photos/${id}/upscale`, { scale }, { timeout: 0 }),
+  /** 管理员：为存量图片排队跑指定插件（人脸/标签/OCR），插件未装/未运行返回 503 */
+  pluginBackfill: (plugin: 'face-cluster' | 'auto-tag' | 'ocr') =>
+    http.post<ApiResponse<{ queued: number; plugin: string }>>(
+      '/api/admin/photos/plugin-backfill',
+      {},
+      { params: { plugin } }
+    ),
 }
 
 // 插件（AI 等能力按需安装，核心保持小体积）

@@ -1,0 +1,17 @@
+{
+  "arch": "any",
+  "available": true,
+  "capabilities": [
+    "tag",
+    "tag_batch",
+    "delete"
+  ],
+  "description": "图片自动打标（Chinese-CLIP 零样本，157 个中文标签）+ NSFW 敏感检测。首次启动自动下载约 191MB 模型与 Python 依赖。",
+  "entry": "run.sh",
+  "health_path": "/health",
+  "id": "auto-tag",
+  "memory_mb": 640,
+  "name": "自动标签",
+  "size_mb": 400,
+  "version": "0.1.0"
+}
