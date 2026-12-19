@@ -120,7 +120,7 @@ func buildPhotoObjects(c *gin.Context, rows []photoRow) []gin.H {
 			"id": img.ID, "pathname": pathname, "origin_name": img.OriginName,
 			"size": float64(img.Size) / (1024 * 1024), "size_bytes": img.Size,
 			"mimetype": img.Mimetype, "md5": img.Md5, "sha1": img.SHA1,
-			"links": links, "strategy_id": img.StrategyID, "strategy_name": strategyName,
+			"url": links["url"], "links": links, "strategy_id": img.StrategyID, "strategy_name": strategyName,
 			"permission": img.Permissions, "created_at": img.CreatedAt,
 			"taken_at": r.takenAt().Unix(), "width": width, "height": height,
 			"thumbnail_url": thumbURL, "camera_model": r.MetaCameraModel,

@@ -110,6 +110,11 @@ const errorText = ref('')
 const busyId = ref<string | null>(null)
 
 const capabilityLabels: Record<string, string> = {
+  embed: '建立向量索引',
+  embed_batch: '批量建索引',
+  search: '语义搜索',
+  similar: '以图搜图',
+  delete: '索引清理',
   embedding: '向量语义搜索',
   'semantic-search': '语义搜索',
   face: '人脸聚类',

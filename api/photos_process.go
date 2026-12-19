@@ -120,7 +120,12 @@ func processPhotoMetadata(imageID uint) error {
 		}
 	}
 	classifyPhoto(meta, img)
-	return model.UpsertImageMetadata(model.DB, meta)
+	if err := model.UpsertImageMetadata(model.DB, meta); err != nil {
+		return err
+	}
+	// 语义搜索插件可用时顺带建向量索引（缩略图已生成，喂图便宜）；不可用静默跳过
+	embedPhotoIfAvailable(img)
+	return nil
 }
 
 // readStoredImageBytes 本地策略读盘；远程策略按策略访问 URL 拉取（公开图可达，

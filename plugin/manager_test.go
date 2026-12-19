@@ -46,13 +46,17 @@ func TestManifestValidate(t *testing.T) {
 	if _, err := ParseManifest([]byte(`{"id":"echo"}`)); err == nil {
 		t.Error("不完整 manifest 应解析失败")
 	}
-	// catalog 六条目均为"即将推出"且自身合法
+	// catalog 六条目自身合法；semantic-search 已发布可安装，其余为"即将推出"
 	cat := Catalog()
 	if len(cat) != 6 {
 		t.Fatalf("catalog 应有 6 条，实际 %d", len(cat))
 	}
 	for _, mf := range cat {
-		if mf.IsAvailable() {
+		if mf.ID == "semantic-search" {
+			if !mf.IsAvailable() {
+				t.Errorf("catalog 条目 %s 应为 available=true", mf.ID)
+			}
+		} else if mf.IsAvailable() {
 			t.Errorf("catalog 条目 %s 应为 available=false", mf.ID)
 		}
 		if err := mf.Validate(); err != nil {

@@ -96,7 +96,7 @@ func pluginOK(c *gin.Context, data any) {
 
 // ListPlugins GET /api/admin/plugins
 func ListPlugins(c *gin.Context) {
-	pluginOK(c, PluginManager().List())
+	pluginOK(c, gin.H{"plugins": PluginManager().List()})
 }
 
 // InstallPlugin POST /api/admin/plugins/:id/install
@@ -147,7 +147,7 @@ func UninstallPlugin(c *gin.Context) {
 
 // ListPluginCapabilities GET /api/plugins/capabilities
 func ListPluginCapabilities(c *gin.Context) {
-	pluginOK(c, PluginManager().Capabilities())
+	pluginOK(c, gin.H{"capabilities": PluginManager().Capabilities()})
 }
 
 // ForwardPluginCapability POST /api/plugins/:id/:capability

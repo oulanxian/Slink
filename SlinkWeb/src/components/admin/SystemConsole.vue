@@ -173,6 +173,14 @@
           {{ backfilling ? '处理中...' : '回填照片元数据' }}
         </button>
       </div>
+      <div class="backfill-row">
+        <p class="backfill-hint">为存量图片建立语义搜索索引（需先在插件页安装并启动「向量语义搜索」插件）。新上传的图片会自动建索引。</p>
+        <button type="button" class="backfill-btn" :disabled="embedding" @click="handleEmbedBackfill">
+          <i v-if="embedding" class="fa fa-spinner fa-spin mr-1"></i>
+          <i v-else class="fa fa-search mr-1"></i>
+          {{ embedding ? '处理中...' : '建立语义索引' }}
+        </button>
+      </div>
     </div>
 
     <!-- 软件信息 -->
@@ -208,6 +216,29 @@ import { errorMessage } from '../../utils/request'
 
 const { toast } = useMessage()
 const backfilling = ref(false)
+const embedding = ref(false)
+
+const handleEmbedBackfill = async () => {
+  if (embedding.value) return
+  embedding.value = true
+  try {
+    const res = await photoAPI.embedBackfill()
+    if (res.data?.status) {
+      const queued = res.data.data?.queued
+      toast.success(queued != null ? `已排队为 ${queued} 张图片建立语义索引` : '已开始建立语义索引')
+    } else {
+      toast.error(res.data?.message || '建立语义索引失败')
+    }
+  } catch (e: any) {
+    if (e?.response?.data?.code === 'semantic_search_unavailable') {
+      toast.error('语义搜索插件未安装或未运行，请先到插件页安装并启动')
+    } else {
+      toast.error(errorMessage(e, '建立语义索引失败'))
+    }
+  } finally {
+    embedding.value = false
+  }
+}
 
 const handleBackfill = async () => {
   if (backfilling.value) return
@@ -539,6 +570,9 @@ onMounted(() => {
   box-shadow: 0 1px 3px rgba(0,0,0,0.05);
 }
 
+.backfill-row + .backfill-row {
+  margin-top: 16px;
+}
 .backfill-row {
   background-color: white;
   border-radius: 8px;
