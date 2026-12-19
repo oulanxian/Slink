@@ -27,3 +27,6 @@ SlinkWeb/dist/
 # 日志
 *.log
 applog/*.log
+web/dist/*
+!web/dist/index.html
+dist-release/

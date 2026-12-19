@@ -35,7 +35,9 @@ func SetupRouter() *gin.Engine {
 	r.Use(middleware.RequestLogger())
 	// 以下中间件必须在注册任何路由之前 Use，否则对已注册路由不生效
 	//（gin 的中间件链在路由注册时固化，事后 Use 不会回溯）
-	r.Use(favicon.New("SlinkWeb/dist/favicon.ico"))
+	if _, err := os.Stat("SlinkWeb/dist/favicon.ico"); err == nil {
+		r.Use(favicon.New("SlinkWeb/dist/favicon.ico"))
+	}
 	configureCORSMiddleware(r)
 	r.Use(InitGuard())
 	configureStaticFiles(r)
@@ -202,15 +204,7 @@ func configureStorageRoutes(apiGroup *gin.RouterGroup) {
 }
 
 func configureFrontendRoutes(r *gin.Engine) {
-	r.Static("/assets", "SlinkWeb/dist/assets")
-	r.NoRoute(func(c *gin.Context) {
-		path := c.Request.URL.Path
-		if strings.HasPrefix(path, "/api") {
-			c.JSON(404, gin.H{"code": 404, "message": "接口不存在", "data": nil})
-			return
-		}
-		c.File("SlinkWeb/dist/index.html")
-	})
+	serveFrontend(r)
 }
 
 // healthCheck 真健康检查：DB 连通才返回 200（供 Docker/systemd 探活）。

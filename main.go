@@ -7,6 +7,8 @@ import (
 	"Slink/middleware"
 	"Slink/model"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -24,8 +26,12 @@ import (
 func main() {
 	applog.Init()
 
-	// JWT 密钥 fail-closed：未设置或过短直接拒绝启动，
-	// 避免用可预测密钥伪造管理员 token。
+	// JWT 密钥：环境变量优先；未设置时自动生成并持久化到数据目录，
+	// 单文件直接运行零配置。显式设置但过短仍拒绝启动。
+	if err := ensureJWTSecret(); err != nil {
+		applog.Logger.Error("拒绝启动", "error", err)
+		os.Exit(1)
+	}
 	if err := middleware.ValidateJWTSecret(); err != nil {
 		applog.Logger.Error("拒绝启动", "error", err)
 		os.Exit(1)
@@ -157,4 +163,31 @@ func startServer(r *gin.Engine) {
 			panic(err)
 		}
 	}
+}
+
+// ensureJWTSecret 未设置 SLINK_JWT_SECRET 时从数据目录读取或生成密钥。
+func ensureJWTSecret() error {
+	if os.Getenv("SLINK_JWT_SECRET") != "" {
+		return nil
+	}
+	dir := strings.TrimSpace(os.Getenv("SLINK_DATA_DIR"))
+	if dir == "" {
+		dir = "data"
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := dir + "/.jwt_secret"
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
+		return os.Setenv("SLINK_JWT_SECRET", strings.TrimSpace(string(b)))
+	}
+	buf := make([]byte, 48)
+	if _, err := rand.Read(buf); err != nil {
+		return err
+	}
+	secret := hex.EncodeToString(buf)
+	if err := os.WriteFile(path, []byte(secret+"\n"), 0o600); err != nil {
+		return err
+	}
+	return os.Setenv("SLINK_JWT_SECRET", secret)
 }
