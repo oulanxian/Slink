@@ -460,6 +460,7 @@ func attemptDedupUpload(c *gin.Context, md5Str string, user *model.User, originN
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return true
 	}
+	enqueuePhotoProcessing(rec.ID) // 异步 EXIF/缩略图，不阻塞上传
 	if err := model.IncrementUserImageCount(model.DB, user.ID); err != nil {
 		// 计数失败不影响上传结果
 	}
@@ -820,6 +821,9 @@ func createImageRecordWithDedup(imageRecord *model.Images) (*model.Images, bool,
 		}
 		return nil
 	})
+	if err == nil {
+		enqueuePhotoProcessing(imageRecord.ID) // 异步 EXIF/缩略图，不阻塞上传
+	}
 	if err != nil {
 		return nil, false, err
 	}

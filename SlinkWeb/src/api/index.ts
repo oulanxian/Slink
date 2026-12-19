@@ -411,6 +411,93 @@ export const shareAPI = {
     http.post<ApiResponse<any>>(`/api/share/${encodeURIComponent(code)}`, password ? { password } : {}),
 }
 
+// 照片智能（EXIF 时间线/回忆/智能相册/重复图）
+export interface PhotoItem {
+  id: number
+  url: string
+  thumbnail_url?: string
+  origin_name?: string
+  taken_at?: number | string
+  width?: number
+  height?: number
+}
+export interface TimelineGroup {
+  date: string
+  images: PhotoItem[]
+}
+export interface PhotoMemory {
+  key: string
+  title: string
+  subtitle?: string
+  count?: number
+  cover_url?: string
+  images?: PhotoItem[]
+}
+export interface SmartAlbum {
+  key: string
+  name: string
+  count?: number
+  cover_url?: string
+}
+export interface DuplicateGroup {
+  images: PhotoItem[]
+  max_distance?: number
+}
+export const photoAPI = {
+  timeline: (limit = 100, before?: number) => {
+    const params: Record<string, number> = { limit }
+    if (before) params.before = before
+    return http.get<ApiResponse<{ groups: TimelineGroup[]; has_more: boolean; next_before?: number }>>(
+      '/api/photos/timeline',
+      { params }
+    )
+  },
+  memories: () =>
+    http.get<ApiResponse<{ memories: PhotoMemory[] }>>('/api/photos/memories'),
+  smartAlbums: () =>
+    http.get<ApiResponse<{ albums: SmartAlbum[] }>>('/api/photos/albums/smart'),
+  smartAlbumImages: (key: string, page = 1, limit = 60) =>
+    http.get<ApiResponse<{ images: PhotoItem[]; total: number }>>(
+      `/api/photos/albums/smart/${encodeURIComponent(key)}/images`,
+      { params: { page, limit } }
+    ),
+  duplicates: () =>
+    http.get<ApiResponse<{ groups: DuplicateGroup[] }>>('/api/photos/duplicates'),
+  /** 管理员：为存量图片回填 EXIF 元数据 */
+  backfill: () =>
+    http.post<ApiResponse<{ queued: number }>>('/api/admin/photos/backfill'),
+}
+
+// 插件（AI 等能力按需安装，核心保持小体积）
+export interface PluginItem {
+  id: string
+  name: string
+  description?: string
+  version?: string
+  size_mb?: number
+  memory_mb?: number
+  capabilities?: string[]
+  installed?: boolean
+  running?: boolean
+  healthy?: boolean
+  available?: boolean
+}
+export const pluginAPI = {
+  list: () => http.get<ApiResponse<{ plugins: PluginItem[] }>>('/api/admin/plugins'),
+  install: (id: string) =>
+    http.post<ApiResponse<any>>(`/api/admin/plugins/${encodeURIComponent(id)}/install`, {}, { timeout: 0 }),
+  start: (id: string) =>
+    http.post<ApiResponse<any>>(`/api/admin/plugins/${encodeURIComponent(id)}/start`),
+  stop: (id: string) =>
+    http.post<ApiResponse<any>>(`/api/admin/plugins/${encodeURIComponent(id)}/stop`),
+  uninstall: (id: string) =>
+    http.post<ApiResponse<any>>(`/api/admin/plugins/${encodeURIComponent(id)}/uninstall`),
+  capabilities: () =>
+    http.get<ApiResponse<{ capabilities: Array<{ plugin_id: string; capability: string; available: boolean }> }>>(
+      '/api/plugins/capabilities'
+    ),
+}
+
 // 初始化相关API
 export const initAPI = {
   // 获取初始化状态

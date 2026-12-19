@@ -162,6 +162,19 @@
       </div>
     </div>
 
+    <!-- 照片元数据 -->
+    <div class="system-info-section">
+      <h2 class="section-title">照片元数据</h2>
+      <div class="backfill-row">
+        <p class="backfill-hint">为存量图片补齐 EXIF 拍摄时间等元数据，照片时间线与智能相册依赖这些数据。新上传的图片会自动处理。</p>
+        <button type="button" class="backfill-btn" :disabled="backfilling" @click="handleBackfill">
+          <i v-if="backfilling" class="fa fa-spinner fa-spin mr-1"></i>
+          <i v-else class="fa fa-camera mr-1"></i>
+          {{ backfilling ? '处理中...' : '回填照片元数据' }}
+        </button>
+      </div>
+    </div>
+
     <!-- 软件信息 -->
     <div class="software-info-section">
       <h2 class="section-title">软件信息</h2>
@@ -189,7 +202,30 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { adminAPI } from '../../api'
+import { adminAPI, photoAPI } from '../../api'
+import { useMessage } from '../../composables/useMessage'
+import { errorMessage } from '../../utils/request'
+
+const { toast } = useMessage()
+const backfilling = ref(false)
+
+const handleBackfill = async () => {
+  if (backfilling.value) return
+  backfilling.value = true
+  try {
+    const res = await photoAPI.backfill()
+    if (res.data?.status) {
+      const queued = res.data.data?.queued
+      toast.success(queued != null ? `已排队回填 ${queued} 张图片的元数据` : '已开始回填照片元数据')
+    } else {
+      toast.error(res.data?.message || '回填失败')
+    }
+  } catch (e: any) {
+    toast.error(errorMessage(e, '回填失败'))
+  } finally {
+    backfilling.value = false
+  }
+}
 
 // 响应式数据
 const loading = ref(false)
@@ -501,6 +537,49 @@ onMounted(() => {
   border-radius: 8px;
   padding: 24px;
   box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+}
+
+.backfill-row {
+  background-color: white;
+  border-radius: 8px;
+  padding: 20px 24px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.backfill-hint {
+  font-size: 14px;
+  color: #6b7280;
+  margin: 0;
+  flex: 1;
+  min-width: 220px;
+  line-height: 1.6;
+}
+
+.backfill-btn {
+  padding: 9px 20px;
+  background: #3b82f6;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.backfill-btn:hover:not(:disabled) {
+  background: #2563eb;
+}
+
+.backfill-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .info-item {

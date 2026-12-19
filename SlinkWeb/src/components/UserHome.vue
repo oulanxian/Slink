@@ -41,6 +41,12 @@
             <span>我的图片</span>
           </router-link>
         </li>
+        <li class="nav-item" :class="{ active: $route.name === 'admin-photos' }">
+          <router-link to="/admin/photos" class="flex items-center">
+            <i class="fa fa-camera mr-3"></i>
+            <span>照片</span>
+          </router-link>
+        </li>
         <li class="nav-item" :class="{ active: $route.name === 'admin-tokens' }">
           <router-link to="/admin/tokens" class="flex items-center">
             <i class="fa fa-key mr-3"></i>
@@ -107,6 +113,12 @@
               <span>储存策略</span>
             </router-link>
           </li>
+          <li class="nav-item" :class="{ active: $route.name === 'admin-plugins' }">
+            <router-link to="/admin/plugins" class="flex items-center">
+              <i class="fa fa-puzzle-piece mr-3"></i>
+              <span>插件</span>
+            </router-link>
+          </li>
         </template>
       </ul>
       
@@ -159,6 +171,22 @@
         <router-view />
       </main>
     </div>
+
+    <!-- 移动端底部导航：常用入口一键直达，其余走左上角抽屉菜单 -->
+    <nav v-if="isMobile" class="mobile-tabbar">
+      <router-link to="/admin" class="tab-item" :class="{ active: $route.name === 'admin-upload' }">
+        <i class="fa fa-cloud-upload"></i><span>上传</span>
+      </router-link>
+      <router-link to="/admin/photos" class="tab-item" :class="{ active: $route.name === 'admin-photos' }">
+        <i class="fa fa-camera"></i><span>照片</span>
+      </router-link>
+      <router-link to="/admin/images" class="tab-item" :class="{ active: $route.name === 'admin-images' }">
+        <i class="fa fa-image"></i><span>我的图片</span>
+      </router-link>
+      <router-link to="/admin/dashboard" class="tab-item" :class="{ active: $route.name === 'admin-dashboard' }">
+        <i class="fa fa-tachometer"></i><span>仪表盘</span>
+      </router-link>
+    </nav>
   </div>
 </template>
 
@@ -248,6 +276,10 @@ const pageTitle = computed(() => {
       return '仪表盘'
     case 'admin-images':
       return '我的图片'
+    case 'admin-photos':
+      return '照片'
+    case 'admin-plugins':
+      return '插件'
     case 'admin-tokens':
       return '访问令牌'
     case 'admin-shares':
@@ -316,6 +348,7 @@ onUnmounted(() => {
 })
 
 watch(() => route.name, () => {
+  closeMobileMenu()
   if (userStore.isLoggedIn) loadSidebarUsage()
 })
 watch(() => userStore.usageVersion, () => {
@@ -600,7 +633,40 @@ watch(() => userStore.usageVersion, () => {
 
   .main {
     padding: 16px 12px;
+    /* 给底部导航留出空间，避免内容被遮住 */
+    padding-bottom: 76px;
   }
+}
+
+/* 移动端底部导航 */
+.mobile-tabbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  background-color: #fff;
+  border-top: 1px solid #e5e7eb;
+  display: flex;
+  z-index: 20;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.tab-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  color: #6b7280;
+  text-decoration: none;
+}
+.tab-item i {
+  font-size: 18px;
+}
+.tab-item.active {
+  color: #3b82f6;
 }
 
 /* 滚动条样式 */

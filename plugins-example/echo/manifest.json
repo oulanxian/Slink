@@ -1,0 +1,1 @@
+{"arch":"any","available":true,"capabilities":["echo"],"description":"最小示例插件：回显请求 JSON，验证插件安装/启停/转发全链路","entry":"echo","health_path":"/health","id":"echo","memory_mb":16,"name":"Echo 示例插件","size_mb":8,"version":"0.1.0"}

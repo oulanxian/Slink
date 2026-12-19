@@ -105,6 +105,7 @@ func InitSQLite(config *DBConfig) (*gorm.DB, error) {
 		&Share{},
 		&GlobalUploadPolicy{},
 		&UploadPolicyGroup{},
+		&ImageMetadata{},
 	); err != nil {
 		return nil, fmt.Errorf("迁移表结构失败: %w", err)
 	}

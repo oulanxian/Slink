@@ -1,6 +1,7 @@
 package main
 
 import (
+	"Slink/api"
 	"Slink/applog"
 	"Slink/cache"
 	"Slink/middleware"
@@ -35,6 +36,8 @@ func main() {
 
 	// 创建Gin引擎并配置路由（favicon/CORS/InitGuard 在 SetupRouter 内、路由注册前挂载）
 	r := SetupRouter()
+
+	defer api.ShutdownPlugins()
 
 	// 启动HTTP服务器
 	startServer(r)
