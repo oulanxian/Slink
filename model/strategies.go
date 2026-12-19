@@ -2,7 +2,9 @@ package model
 
 import (
 	"encoding/json"
+	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -194,10 +196,16 @@ func GetStrategyConfigData(strategy *Strategies) (*StrategyConfigData, error) {
 		"10": "upyun",
 	}
 
-	// 如果没有设置 storage_type，根据 key 设置
+	// 如果没有设置 storage_type，根据 key 设置。新建策略的 key 形如
+	// s3-<时间>-<随机>，取连字符前的类型前缀；旧策略仍是数字编号。
 	if config.StorageType == "" {
 		if storageType, ok := keyToStorageTypeMap[strategy.StrategyKey]; ok {
 			config.StorageType = storageType
+		} else if prefix, _, found := strings.Cut(strings.ToLower(strategy.StrategyKey), "-"); found {
+			switch prefix {
+			case "local", "ftp", "sftp", "oss", "cos", "qiniu", "webdav", "s3", "minio", "upyun":
+				config.StorageType = prefix
+			}
 		}
 	}
 
@@ -205,6 +213,34 @@ func GetStrategyConfigData(strategy *Strategies) (*StrategyConfigData, error) {
 	// 解析原始配置以获取前端保存的字段
 	var rawConfig map[string]interface{}
 	if err := json.Unmarshal([]byte(strategy.Configs), &rawConfig); err == nil {
+		// 规范字段与前端别名字段互通：无论策略由哪个版本表单保存，
+		// 运行时都能读到凭据/路径/域名。
+		if config.AccessKey == "" {
+			for _, k := range []string{"access_key_id", "secret_id", "username", "operator"} {
+				if v, ok := rawConfig[k].(string); ok && v != "" {
+					config.AccessKey = v
+					break
+				}
+			}
+		}
+		if config.SecretKey == "" {
+			for _, k := range []string{"access_key_secret", "secret_access_key", "password"} {
+				if v, ok := rawConfig[k].(string); ok && v != "" {
+					config.SecretKey = v
+					break
+				}
+			}
+		}
+		if config.BasePath == "" {
+			if v, ok := rawConfig["path"].(string); ok {
+				config.BasePath = v
+			}
+		}
+		if config.Domain == "" {
+			if v, ok := rawConfig["url"].(string); ok {
+				config.Domain = v
+			}
+		}
 		// use_ssl 未显式配置时，云存储/WebDAV 默认走 HTTPS（显式 false 仍尊重，
 		// 如本地 MinIO http 部署）；七牛/又拍/MinIO 旧默认 http 域名已改为 https。
 		if _, ok := rawConfig["use_ssl"]; !ok {
@@ -241,8 +277,53 @@ func GetStrategyConfigData(strategy *Strategies) (*StrategyConfigData, error) {
 
 		// FTP/SFTP 字段映射
 		if config.StorageType == "ftp" || config.StorageType == "sftp" {
-			if host, ok := rawConfig["host"].(string); ok && config.Endpoint == "" {
-				config.Endpoint = host
+			host, _ := rawConfig["host"].(string)
+			host = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(host, "ftp://"), "sftp://"), "/"))
+			port := 0
+			switch v := rawConfig["port"].(type) {
+			case float64:
+				port = int(v)
+			case string:
+				port, _ = strconv.Atoi(strings.TrimSpace(v))
+			}
+			if host != "" {
+				if h, p, err := net.SplitHostPort(host); err == nil {
+					host = h
+					if port == 0 {
+						port, _ = strconv.Atoi(p)
+					}
+				}
+				if port == 0 {
+					if config.StorageType == "ftp" {
+						port = 21
+					} else {
+						port = 22
+					}
+				}
+				if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+					config.Endpoint = host + ":" + strconv.Itoa(port)
+				} else {
+					config.Endpoint = net.JoinHostPort(host, strconv.Itoa(port))
+				}
+			} else if config.Endpoint != "" {
+				// 只有 endpoint 时补默认端口，避免 missing port。
+				ep := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(config.Endpoint, "ftp://"), "sftp://"), "/"))
+				if _, _, err := net.SplitHostPort(ep); err != nil {
+					if port == 0 {
+						if config.StorageType == "ftp" {
+							port = 21
+						} else {
+							port = 22
+						}
+					}
+					if strings.HasPrefix(ep, "[") && strings.HasSuffix(ep, "]") {
+						config.Endpoint = ep + ":" + strconv.Itoa(port)
+					} else {
+						config.Endpoint = net.JoinHostPort(ep, strconv.Itoa(port))
+					}
+				} else {
+					config.Endpoint = ep
+				}
 			}
 			if username, ok := rawConfig["username"].(string); ok && config.AccessKey == "" {
 				config.AccessKey = username
@@ -389,11 +470,14 @@ func InitDefaultStrategies(db *gorm.DB) error {
 	db.Model(&Strategies{}).Count(&count)
 	if count == 0 {
 		// 默认策略配置；访问根须为「域名/static」，与路由 GET /static/* 及 static 目录一致
-		defaultConfig := StrategyConfig{
-			URL:      "http://127.0.0.1:8080/static",
-			Root:     "/static",
-			Queries:  nil,
-			AuthType: "1",
+		defaultConfig := map[string]interface{}{
+			"storage_type": "local",
+			"url":          "http://127.0.0.1:8080/static",
+			"domain":       "http://127.0.0.1:8080/static",
+			"root":         "/static",
+			"base_path":    "static",
+			"queries":      nil,
+			"auth_type":    "1",
 		}
 
 		configJSON, err := json.Marshal(defaultConfig)
@@ -415,15 +499,15 @@ func InitDefaultStrategies(db *gorm.DB) error {
 
 // StrategyStats 策略统计信息结构体（不包含时间字段）
 type StrategyStats struct {
-	ID           uint    `json:"id"`
-	Name         string  `json:"name"`
-	Introduction string  `json:"introduction"`
-	StrategyKey  string  `json:"key"`
-	Configs      string  `json:"configs"`
-	ImageCount   int64   `json:"image_count"`
-	TotalSize    int64   `json:"total_size"`
-	UsedSizeMB   float64 `json:"used_size_mb"`
-	Roles        []uint  `json:"roles"`
+	ID           uint                   `json:"id"`
+	Name         string                 `json:"name"`
+	Introduction string                 `json:"introduction"`
+	StrategyKey  string                 `json:"key"`
+	Configs      map[string]interface{} `json:"configs"`
+	ImageCount   int64                  `json:"image_count"`
+	TotalSize    int64                  `json:"total_size"`
+	UsedSizeMB   float64                `json:"used_size_mb"`
+	Roles        []uint                 `json:"roles"`
 }
 
 func GetstrategyConfig(db *gorm.DB) (*StrategyConfig, error) {
@@ -453,12 +537,24 @@ func GetStrategyStats(db *gorm.DB) ([]StrategyStats, error) {
 		// 计算MB
 		usedSizeMB := float64(totalSize) / (1024 * 1024)
 
+		configs := make(map[string]interface{})
+		_ = json.Unmarshal([]byte(strategy.Configs), &configs)
+		if configs == nil {
+			configs = make(map[string]interface{})
+		}
+		// 旧策略可能没有 storage_type，按 key 推导后一并返回，
+		// 前端列表可直接显示驱动名。
+		if _, ok := configs["storage_type"]; !ok {
+			if data, err := GetStrategyConfigData(&strategy); err == nil && data.StorageType != "" {
+				configs["storage_type"] = data.StorageType
+			}
+		}
 		stat := StrategyStats{
 			ID:           strategy.ID,
 			Name:         strategy.Name,
 			Introduction: strategy.Introduction,
 			StrategyKey:  strategy.StrategyKey,
-			Configs:      strategy.Configs,
+			Configs:      configs,
 			ImageCount:   imageCount,
 			TotalSize:    totalSize,
 			UsedSizeMB:   usedSizeMB,

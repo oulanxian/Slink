@@ -75,6 +75,7 @@ func (g *UploadPolicyGroup) ToGroupConfig() *GroupConfig {
 	if strings.TrimSpace(g.WatermarkConfigsJSON) != "" {
 		var wc WatermarkConfig
 		if json.Unmarshal([]byte(g.WatermarkConfigsJSON), &wc) == nil {
+			SanitizeLegacyWatermarkDefaults(&wc)
 			c.WatermarkConfigs = &wc
 		}
 	}
@@ -207,6 +208,30 @@ func MigrateLegacyUploadPolicy(db *gorm.DB) error {
 		return nil
 	}
 
+	// 单数据源：上传策略以 upload_policy_groups 为准，旧单例表仅作
+	// 一次性迁移来源。仅当默认策略组仍是未被管理员改过的种子配置时
+	// 才用旧表覆盖（老版本升级场景）；管理员已在管理页改过默认组后，
+	// 每次启动绝不能再用旧表回滚其修改。
+	seed := NewDefaultGroupConfig()
+	current := defaultGroup.ToGroupConfig()
+	if !groupConfigEqual(current, &seed) {
+		return nil
+	}
+
 	defaultGroup.SetGroupConfig(gc)
 	return db.Save(&defaultGroup).Error
+}
+
+// groupConfigEqual 比较两份策略配置是否等价（JSON 归一化后比较，
+// 水印历史默认值先清理，避免种子水印差异导致误判"已改过"）。
+func groupConfigEqual(a, b *GroupConfig) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	na, nb := *a, *b
+	SanitizeLegacyWatermarkDefaults(na.WatermarkConfigs)
+	SanitizeLegacyWatermarkDefaults(nb.WatermarkConfigs)
+	ja, err1 := json.Marshal(&na)
+	jb, err2 := json.Marshal(&nb)
+	return err1 == nil && err2 == nil && string(ja) == string(jb)
 }

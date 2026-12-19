@@ -2,9 +2,10 @@ import request, { http } from '../utils/request'
 
 // API响应接口
 interface ApiResponse<T> {
-  // 拦截器已把后端 bool/"success" 归一化为 boolean
+  // 拦截器已把后端 bool/"success" 归一化为 boolean，error/msg 归一化到 message
   status: boolean
   message: string
+  error?: string
   data: T
 }
 
@@ -291,6 +292,9 @@ export const adminAPI = {
     formData.append('confirm', 'RESTORE')
     return request.post<BackupImportResult>('/api/admin/backup/import', formData, {
       timeout: 0,
+      // 必须覆盖实例默认的 application/json，否则 FormData 被序列化成 JSON，
+      // 后端 ParseMultipartForm 必然 400；不写 boundary，浏览器自动补
+      headers: { 'Content-Type': 'multipart/form-data' },
       maxContentLength: Infinity,
       maxBodyLength: Infinity
     })
@@ -310,7 +314,7 @@ interface StorageStrategy {
   name: string
   introduction: string
   key: string
-  configs: string
+  configs: Record<string, unknown>
   image_count: number
   total_size: number
   used_size_mb: number
@@ -367,7 +371,10 @@ export const systemAPI = {
 export interface PersonalToken {
   id: number
   api_name: string
+  /** 列表里只是令牌前缀（带 ...），完整令牌仅创建时返回一次 */
   token: string
+  expires_at?: string | null
+  last_used_at?: string | null
   created_at: string
 }
 export const tokenAPI = {
@@ -423,17 +430,17 @@ export const initAPI = {
     redis_password?: string
     redis_db?: number
   }) => {
-    return http.post<ApiResponse<any>>('/api/init/setup', data)
+    return http.post<ApiResponse<any>>('/api/init/setup', data, { timeout: 60000 })
   },
 
   // 测试数据库连接
   testDatabaseConnection: (config: any) => {
-    return http.post<ApiResponse<{ success: boolean }>>('/api/init/test-db', config)
+    return http.post<ApiResponse<{ success: boolean }>>('/api/init/test-db', config, { timeout: 30000 })
   },
 
   // 测试Redis连接
   testRedisConnection: (config: { host: string; port: number; password: string; db: number }) => {
-    return http.post<ApiResponse<{ success: boolean }>>('/api/init/test-redis', config)
+    return http.post<ApiResponse<{ success: boolean }>>('/api/init/test-redis', config, { timeout: 30000 })
   }
 }
 

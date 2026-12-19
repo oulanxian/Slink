@@ -21,10 +21,7 @@ type FTPStorage struct {
 // NewFTPStorage 创建 FTP 存储实例
 func NewFTPStorage(cfg *Config) (*FTPStorage, error) {
 	// 连接 FTP 服务器
-	addr := cfg.Endpoint
-	if addr == "" {
-		addr = "localhost:21"
-	}
+	addr := normalizeHostPort(cfg.Endpoint, "ftp", "21")
 
 	conn, err := ftp.Dial(addr, ftp.DialWithTimeout(5*time.Second))
 	if err != nil {

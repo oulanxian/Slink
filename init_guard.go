@@ -38,7 +38,7 @@ func InitGuard() gin.HandlerFunc {
 				return
 			}
 			if status := getCachedInitStatus(); status != nil && status.IsInitialized {
-				c.JSON(403, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+				c.JSON(403, gin.H{"code": 403, "message": "系统已经初始化，初始化接口已关闭", "msg": "系统已经初始化，初始化接口已关闭"})
 				c.Abort()
 				return
 			}
@@ -51,7 +51,7 @@ func InitGuard() gin.HandlerFunc {
 
 		// 状态检查失败
 		if status == nil {
-			c.JSON(500, gin.H{"msg": "初始化状态检查失败"})
+			c.JSON(500, gin.H{"message": "初始化状态检查失败", "msg": "初始化状态检查失败"})
 			c.Abort()
 			return
 		}
@@ -59,8 +59,9 @@ func InitGuard() gin.HandlerFunc {
 		// 系统未初始化，拒绝访问
 		if !status.IsInitialized {
 			c.JSON(403, gin.H{
-				"code": 403,
-				"msg":  "系统尚未初始化",
+				"code":    403,
+				"message": "系统尚未初始化",
+				"msg":     "系统尚未初始化",
 			})
 			c.Abort()
 			return

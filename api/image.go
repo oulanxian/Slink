@@ -58,7 +58,7 @@ func UploadImage(c *gin.Context) {
 	userID, exists := c.Get("userID")
 	if !exists {
 		applog.Logger.Warn("upload: unauthenticated", "request_id", rid, "handler", "UploadImage")
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
@@ -66,12 +66,15 @@ func UploadImage(c *gin.Context) {
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
 		applog.Logger.Error("upload: get user failed", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
 	policy, ok := readUserUploadPolicy(c, user)
 	if !ok {
+		return
+	}
+	if !enforceUploadRateLimit(c, user, policy) {
 		return
 	}
 	release, ok := guardUploadRequest(c, policy)
@@ -83,12 +86,12 @@ func UploadImage(c *gin.Context) {
 	// 获取文件
 	file, err := c.FormFile("image")
 	if isBodyTooLarge(err) {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件大小超过限制"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"status": false, "message": "文件大小超过限制", "error": "文件大小超过限制"})
 		return
 	}
 	if err != nil {
 		applog.Logger.Warn("upload: no file", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "未选择图片"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "未选择图片", "error": "未选择图片"})
 		return
 	}
 
@@ -99,7 +102,7 @@ func UploadImage(c *gin.Context) {
 	maxSizeKB := policy.EffectiveMaximumFileSizeKB()
 	if file.Size > int64(maxSizeKB*1024) {
 		applog.Logger.Warn("upload: file too large", "request_id", rid, "handler", "UploadImage", "user_id", userID, "size", file.Size, "max_kb", maxSizeKB)
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB), "error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
 		return
 	}
 
@@ -111,7 +114,7 @@ func UploadImage(c *gin.Context) {
 	// 读取上传内容（大小已被策略上限约束，可安全读入内存）
 	data, err := readUploadedFile(file)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传文件失败"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "读取上传文件失败", "error": "读取上传文件失败"})
 		return
 	}
 	if !validateUploadContent(c, policy, data, file.Filename) {
@@ -135,7 +138,7 @@ func UploadImage(c *gin.Context) {
 	strategy, strategyConfigData, err := resolveUploadStrategy(model.DB, user, userConfig, c.PostForm("strategy_id"))
 	if err != nil {
 		applog.Logger.Error("upload: resolve strategy failed", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
@@ -145,12 +148,12 @@ func UploadImage(c *gin.Context) {
 	imageInfo, err := utils.SaveImageBytesWithStorage(data, file.Filename, userID.(uint), policy.PathNamingRule, policy.FileNamingRule, storageConfig)
 	if err != nil {
 		applog.Logger.Error("upload: save storage failed", "request_id", rid, "handler", "UploadImage", "user_id", userID, "strategy_id", strategy.ID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片失败: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片失败: " + err.Error(), "error": "保存图片失败: " + err.Error()})
 		return
 	}
 
 	utilsConfig := &utils.StrategyConfig{
-		URL:      strategyConfigData.URL,
+		URL:      rewriteLoopbackStrategyURL(c, strategyConfigData.URL, isLocalStorageType(strategyConfigData.StorageType)),
 		Root:     strategyConfigData.Root,
 		Queries:  strategyConfigData.Queries,
 		AuthType: strategyConfigData.AuthType,
@@ -188,7 +191,7 @@ func UploadImage(c *gin.Context) {
 	if err != nil {
 		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload: db insert failed", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return
 	}
 
@@ -239,19 +242,22 @@ func UploadImageFromURL(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
 	policy, ok := readUserUploadPolicy(c, user)
 	if !ok {
+		return
+	}
+	if !enforceUploadRateLimit(c, user, policy) {
 		return
 	}
 	release, ok := guardJSONRequest(c)
@@ -267,14 +273,14 @@ func UploadImageFromURL(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&requestData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数格式错误", "error": "请求参数格式错误"})
 		return
 	}
 
 	// 下载图片（带协议校验、超时与大小限制）
 	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.EffectiveMaximumFileSizeKB())
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
@@ -305,19 +311,19 @@ func UploadImageFromURL(c *gin.Context) {
 	}
 	strategy, strategyConfigData, err := resolveUploadStrategy(model.DB, user, userConfig, strategyIDRaw)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
 	storageConfig := convertStrategyToStorageConfig(strategyConfigData)
 	imageInfo, err := utils.SaveImageBytesWithStorage(imageData, filename, userID.(uint), policy.PathNamingRule, policy.FileNamingRule, storageConfig)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片失败: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片失败: " + err.Error(), "error": "保存图片失败: " + err.Error()})
 		return
 	}
 
 	utilsConfig := &utils.StrategyConfig{
-		URL:      strategyConfigData.URL,
+		URL:      rewriteLoopbackStrategyURL(c, strategyConfigData.URL, isLocalStorageType(strategyConfigData.StorageType)),
 		Root:     strategyConfigData.Root,
 		Queries:  strategyConfigData.Queries,
 		AuthType: strategyConfigData.AuthType,
@@ -358,7 +364,7 @@ func UploadImageFromURL(c *gin.Context) {
 	}
 	if err != nil {
 		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return
 	}
 
@@ -393,14 +399,14 @@ func Dashboard(c *gin.Context) {
 	// 获取用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息（用于验证用户存在性）
 	_, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
@@ -421,15 +427,49 @@ func Dashboard(c *gin.Context) {
 	// 计算已使用空间（MB）
 	usedSizeMB := float64(totalSize) / (1024 * 1024)
 
+	// 最近活动：该用户最近上传的图片（真实数据，无图时为空数组）
+	type recentImage struct {
+		ID         uint      `json:"id"`
+		OriginName string    `json:"origin_name"`
+		Pathname   string    `json:"pathname"`
+		SizeBytes  int64     `json:"size_bytes"`
+		CreatedAt  time.Time `json:"created_at"`
+	}
+	recent := make([]recentImage, 0, 10)
+	var recentRows []model.Images
+	if err := model.DB.Where("user_id = ?", userID).Order("created_at DESC, id DESC").Limit(10).Find(&recentRows).Error; err == nil {
+		for _, img := range recentRows {
+			recent = append(recent, recentImage{
+				ID:         img.ID,
+				OriginName: img.OriginName,
+				Pathname:   normalizePathnameForLinks(img.Path),
+				SizeBytes:  img.Size,
+				CreatedAt:  img.CreatedAt,
+			})
+		}
+	}
+	recentActivities := make([]gin.H, 0, len(recent))
+	for _, r := range recent {
+		recentActivities = append(recentActivities, gin.H{
+			"type":        "upload",
+			"title":       "上传了图片",
+			"origin_name": r.OriginName,
+			"image_id":    r.ID,
+			"created_at":  r.CreatedAt,
+		})
+	}
+
 	// 构建返回体数据
 	response := gin.H{
-		"status":  "success",
+		"status":  true,
 		"message": "获取成功",
 		"data": gin.H{
 			"dashboard": gin.H{
 				"used_size_mb":       usedSizeMB,
 				"image_count":        imageCount,
 				"today_upload_count": todayImageCount,
+				"recent_images":      recent,
+				"recent_activities":  recentActivities,
 			},
 		},
 	}
@@ -442,14 +482,14 @@ func UpdateUserConfig(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
@@ -464,7 +504,7 @@ func UpdateUserConfig(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&requestData); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数格式错误", "error": "请求参数格式错误"})
 		return
 	}
 
@@ -477,7 +517,7 @@ func UpdateUserConfig(c *gin.Context) {
 	if requestData.Password != nil && *requestData.Password != "" {
 		hash, err := utils.HashPassword(*requestData.Password)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+			c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "密码加密失败", "error": "密码加密失败"})
 			return
 		}
 		user.Password = hash
@@ -486,7 +526,7 @@ func UpdateUserConfig(c *gin.Context) {
 	// 获取当前用户配置
 	userConfig, err := user.GetUserConfig()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户配置失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户配置失败", "error": "获取用户配置失败"})
 		return
 	}
 
@@ -506,19 +546,19 @@ func UpdateUserConfig(c *gin.Context) {
 
 	// 验证后台配置
 	if err := userConfig.ValidateBackendConfig(); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "后台配置验证失败: " + err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "后台配置验证失败: " + err.Error(), "error": "后台配置验证失败: " + err.Error()})
 		return
 	}
 
 	// 保存用户配置
 	if err := user.SetUserConfig(userConfig); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存用户配置失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存用户配置失败", "error": "保存用户配置失败"})
 		return
 	}
 
 	// 更新数据库中的用户记录
 	if err := model.UpdateUser(model.DB, user); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "更新用户信息失败", "error": "更新用户信息失败"})
 		return
 	}
 
@@ -543,21 +583,21 @@ func GetUserConfig(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
 	// 获取用户配置
 	userConfig, err := user.GetUserConfig()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户配置失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户配置失败", "error": "获取用户配置失败"})
 		return
 	}
 
@@ -581,7 +621,7 @@ func GetImages(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
@@ -602,7 +642,7 @@ func GetImages(c *gin.Context) {
 	// 分页获取用户的图片列表（支持 keyword/search 服务端搜索）
 	images, total, err := model.GetImagesByUserIDPaginatedWithKeyword(model.DB, userID.(uint), page, limit, imageSearchKeyword(c))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取图片列表失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取图片列表失败", "error": "获取图片列表失败"})
 		return
 	}
 
@@ -624,13 +664,13 @@ func GetImages(c *gin.Context) {
 			var err error
 			st, err = model.GetStrategyForStoredImage(model.DB, img.StrategyID)
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+				c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取存储策略失败", "error": "获取存储策略失败"})
 				return
 			}
 		}
-		utilsConfig, err := strategyUtilsConfigFromModel(st)
+		utilsConfig, err := strategyUtilsConfigFromModel(c, st)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "解析策略配置失败"})
+			c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "解析策略配置失败", "error": "解析策略配置失败"})
 			return
 		}
 
@@ -681,7 +721,7 @@ func DeleteImage(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
@@ -689,20 +729,20 @@ func DeleteImage(c *gin.Context) {
 	imageIDStr := c.Param("id")
 	imageID, err := strconv.ParseUint(imageIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的图片ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的图片ID", "error": "无效的图片ID"})
 		return
 	}
 
 	// 获取图片信息
 	image, err := model.GetImageByID(model.DB, uint(imageID))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "图片不存在"})
+		c.JSON(http.StatusNotFound, gin.H{"status": false, "message": "图片不存在", "error": "图片不存在"})
 		return
 	}
 
 	// 检查权限（只能删除自己的图片，管理员可删除任意图片）
 	if image.UserID != userID.(uint) && !isAdminRequest(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "无权限删除此图片"})
+		c.JSON(http.StatusForbidden, gin.H{"status": false, "message": "无权限删除此图片", "error": "无权限删除此图片"})
 		return
 	}
 
@@ -883,22 +923,24 @@ func RenameImage(c *gin.Context) {
 	})
 }
 
-// GetUserGroupConfig 获取全局上传策略（原用户组配置字段，现由系统设置维护）
+// GetUserGroupConfig 获取当前用户生效的上传策略组配置
 func GetUserGroupConfig(c *gin.Context) {
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
-	if _, err := model.GetUserByID(model.DB, userID.(uint)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
-		return
-	}
-
-	policy, err := model.GetGlobalUploadPolicy(model.DB)
+	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取全局上传策略失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
+		return
+	}
+
+	// 单数据源：返回当前用户生效的上传策略组配置（与上传校验同源），
+	// 不再读旧单例表，避免管理页改策略组后上传页仍显示旧值。
+	policy, ok := readUserUploadPolicy(c, user)
+	if !ok {
 		return
 	}
 
@@ -914,18 +956,18 @@ func GetRateLimitInfo(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
-	if _, err := model.GetUserByID(model.DB, userID.(uint)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
-		return
-	}
-
-	policy, err := model.GetGlobalUploadPolicy(model.DB)
+	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "读取全局上传策略失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
+		return
+	}
+
+	policy, ok := readUserUploadPolicy(c, user)
+	if !ok {
 		return
 	}
 
@@ -958,13 +1000,13 @@ func ResetUserRateLimit(c *gin.Context) {
 	targetUserIDStr := c.Param("userID")
 	targetUserID, err := strconv.ParseUint(targetUserIDStr, 10, 32)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的用户ID"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "无效的用户ID", "error": "无效的用户ID"})
 		return
 	}
 
 	// 重置频率限制
 	if err := utils.ResetRateLimit(uint(targetUserID)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "重置频率限制失败: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "重置频率限制失败: " + err.Error(), "error": "重置频率限制失败: " + err.Error()})
 		return
 	}
 

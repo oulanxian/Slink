@@ -14,16 +14,18 @@ func GetInitStatus(c *gin.Context) {
 	status, err := model.CheckInitStatus()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"code": 500,
-			"msg":  "获取初始化状态失败: " + err.Error(),
+			"code":    500,
+			"message": "获取初始化状态失败: " + err.Error(),
+			"msg":     "获取初始化状态失败: " + err.Error(),
 		})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"code": 200,
-		"msg":  "success",
-		"data": status,
+		"code":    200,
+		"message": "success",
+		"msg":     "success",
+		"data":    status,
 	})
 }
 
@@ -33,11 +35,11 @@ func GetInitStatus(c *gin.Context) {
 func rejectIfInitialized(c *gin.Context) bool {
 	status, err := model.CheckInitStatus()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "初始化状态检查失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "初始化状态检查失败", "msg": "初始化状态检查失败"})
 		return true
 	}
 	if status.IsInitialized {
-		c.JSON(http.StatusForbidden, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "系统已经初始化，初始化接口已关闭", "msg": "系统已经初始化，初始化接口已关闭"})
 		return true
 	}
 	return false
@@ -51,8 +53,9 @@ func PerformSetup(c *gin.Context) {
 	var req model.SetupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"code": 400,
-			"msg":  "请求参数错误: " + err.Error(),
+			"code":    400,
+			"message": "请求参数错误: " + err.Error(),
+			"msg":     "请求参数错误: " + err.Error(),
 		})
 		return
 	}
@@ -60,19 +63,21 @@ func PerformSetup(c *gin.Context) {
 	// 执行初始化
 	if err := model.PerformInitialSetup(&req); err != nil {
 		if errors.Is(err, model.ErrAlreadyInitialized) {
-			c.JSON(http.StatusForbidden, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+			c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "系统已经初始化，初始化接口已关闭", "msg": "系统已经初始化，初始化接口已关闭"})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{
-			"code": 500,
-			"msg":  "初始化失败: " + err.Error(),
+			"code":    500,
+			"message": "初始化失败: " + err.Error(),
+			"msg":     "初始化失败: " + err.Error(),
 		})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"code": 200,
-		"msg":  "初始化成功",
+		"code":    200,
+		"message": "初始化成功",
+		"msg":     "初始化成功",
 		"data": gin.H{
 			"admin_account": req.ResolvedAdminAccount(),
 		},
@@ -87,8 +92,9 @@ func TestDatabaseConnection(c *gin.Context) {
 	var config model.DBConfig
 	if err := c.ShouldBindJSON(&config); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"code": 400,
-			"msg":  "请求参数错误: " + err.Error(),
+			"code":    400,
+			"message": "请求参数错误: " + err.Error(),
+			"msg":     "请求参数错误: " + err.Error(),
 		})
 		return
 	}
@@ -96,8 +102,9 @@ func TestDatabaseConnection(c *gin.Context) {
 	// 仅测试连通性，不迁移表结构、不切换全局数据库连接
 	if err := model.TestDBConnection(&config); err != nil {
 		c.JSON(http.StatusOK, gin.H{
-			"code": 400,
-			"msg":  "数据库连接失败: " + err.Error(),
+			"code":    400,
+			"message": "数据库连接失败: " + err.Error(),
+			"msg":     "数据库连接失败: " + err.Error(),
 			"data": gin.H{
 				"success": false,
 			},
@@ -106,8 +113,9 @@ func TestDatabaseConnection(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"code": 200,
-		"msg":  "数据库连接成功",
+		"code":    200,
+		"message": "数据库连接成功",
+		"msg":     "数据库连接成功",
 		"data": gin.H{
 			"success": true,
 		},
@@ -127,8 +135,9 @@ func TestRedisConnection(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"code": 400,
-			"msg":  "请求参数错误: " + err.Error(),
+			"code":    400,
+			"message": "请求参数错误: " + err.Error(),
+			"msg":     "请求参数错误: " + err.Error(),
 		})
 		return
 	}
@@ -149,8 +158,9 @@ func TestRedisConnection(c *gin.Context) {
 
 	if err := cache.TestRedisConnection(config); err != nil {
 		c.JSON(http.StatusOK, gin.H{
-			"code": 400,
-			"msg":  "Redis连接失败: " + err.Error(),
+			"code":    400,
+			"message": "Redis连接失败: " + err.Error(),
+			"msg":     "Redis连接失败: " + err.Error(),
 			"data": gin.H{
 				"success": false,
 			},
@@ -159,8 +169,9 @@ func TestRedisConnection(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"code": 200,
-		"msg":  "Redis连接成功",
+		"code":    200,
+		"message": "Redis连接成功",
+		"msg":     "Redis连接成功",
 		"data": gin.H{
 			"success": true,
 		},

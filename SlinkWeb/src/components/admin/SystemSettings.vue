@@ -303,6 +303,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/request'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { adminAPI } from '@/api'
 import { useMessage } from '@/composables/useMessage.ts'
@@ -393,7 +394,7 @@ const saveSettings = async () => {
       toast.error(`保存失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    const errorMsg = error.response?.data?.error || error.message || '未知错误'
+    const errorMsg = errorMessage(error, '未知错误')
     toast.error(`保存失败: ${errorMsg}`)
   } finally {
     saving.value = false
@@ -497,7 +498,7 @@ const loadSettings = async () => {
     } else {
     }
   } catch (error: any) {
-    const errorMsg = error.response?.data?.error || error.message || '未知错误'
+    const errorMsg = errorMessage(error, '未知错误')
   } finally {
     loading.value = false
   }

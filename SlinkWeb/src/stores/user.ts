@@ -7,7 +7,7 @@ interface UserInfo {
   user_id: number
   account: string
   name: string
-  group_id: number
+  policy_group_id: number
   is_admin: boolean
   token: string
 }
@@ -29,6 +29,9 @@ export const useUserStore = defineStore('user', () => {
   // 用户信息上次成功拉取时间：路由守卫每次跳转都会调用 getUserInfo，
   // TTL 内直接复用，避免每次页面切换都打一次 /api/user/info
   const lastUserInfoAt = ref(0)
+  // 上传/删除后递增，侧边栏容量监听它刷新（同页操作不切路由时 watch route 不触发）
+  const usageVersion = ref(0)
+  const bumpUsage = () => { usageVersion.value++ }
   const USER_INFO_TTL = 60_000
 
   // 计算属性
@@ -107,7 +110,7 @@ export const useUserStore = defineStore('user', () => {
           user_id: d.user_id,
           account: d.account,
           name: d.name,
-          group_id: 1,
+          policy_group_id: d.policy_group_id || 0,
           is_admin: d.is_admin,
           token: d.token
         } as UserInfo
@@ -138,7 +141,7 @@ export const useUserStore = defineStore('user', () => {
           user_id: d.user_id,
           account: d.account,
           name: d.name,
-          group_id: 1,
+          policy_group_id: d.policy_group_id || 0,
           is_admin: !!d.is_admin,
           token: d.token
         } as UserInfo
@@ -174,7 +177,7 @@ export const useUserStore = defineStore('user', () => {
       user_id: userId,
       account,
       name,
-      group_id: 1,
+      policy_group_id: 0,
       is_admin: false,
       token
     } as UserInfo
@@ -210,7 +213,7 @@ export const useUserStore = defineStore('user', () => {
           user_id: userData.id,
           account: userData.account,
           name: userData.name,
-          group_id: userData.group_id || 1,
+          policy_group_id: userData.policy_group_id || 0,
           is_admin: userData.is_admin,
           token: currentToken
         }
@@ -274,6 +277,8 @@ export const useUserStore = defineStore('user', () => {
     getUserInfo,
     updateUserInfo,
     getSystemInfo,
-    initUserFromStorage
+    initUserFromStorage,
+    usageVersion,
+    bumpUsage
   }
 }) 

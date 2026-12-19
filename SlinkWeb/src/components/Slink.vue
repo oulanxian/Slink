@@ -172,7 +172,7 @@
           </h3>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-sm text-neutral-600 text-center">
             <div>数据保存在您自己的服务器或对象存储</div>
-            <div>仅一个站长账号，无多租户</div>
+            <div>支持多用户与权限管理</div>
             <div>存储路径、外链格式可在后台配置</div>
           </div>
         </div>
@@ -493,7 +493,7 @@ const handleLogin = async () => {
     }
   } catch (error: any) {
     if (error.response?.data?.message) {
-      loginError.value = error.response.data.message
+      loginError.value = error.response?.data?.message || error.response?.data?.error || '登录失败'
     } else if (error.response?.status === 401) {
       loginError.value = '账号或密码错误'
     } else if (error.response?.status === 0 || error.code === 'NETWORK_ERROR') {

@@ -175,7 +175,7 @@ const policy = reactive({
   image_cache_ttl: 2626560, is_enable_watermark: 0
 })
 
-const suffixesInput = ref('jpeg,jpg,png,gif,tif,bmp,ico,psd,webp')
+const suffixesInput = ref('jpeg,jpg,png,gif,bmp,webp')
 
 const positions = [
   { v: 'top-left', label: '左上' }, { v: 'top-right', label: '右上' },
@@ -197,7 +197,7 @@ function resetForm() {
     is_enable_original_protection: 0,
     image_cache_ttl: 2626560, is_enable_watermark: 0
   })
-  suffixesInput.value = 'jpeg,jpg,png,gif,tif,bmp,ico,psd,webp'
+  suffixesInput.value = 'jpeg,jpg,png,gif,bmp,webp'
   wm.mode = 1; wm.driver = 'font'
   Object.assign(wm.font, { x: 10, y: 10, font: '', size: 24, text: '', angle: 0, color: '#ffffff', position: 'bottom-right' })
   Object.assign(wm.image, { x: 10, y: 10, image: '', width: 0, height: 0, rotate: 0, opacity: 100, position: 'bottom-right' })

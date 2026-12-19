@@ -133,19 +133,19 @@ func JWTAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token, ok := extractBearerToken(c)
 		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "未提供Token或格式错误，应为 Bearer token"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "未提供Token或格式错误，应为 Bearer token", "error": "未提供Token或格式错误，应为 Bearer token"})
 			c.Abort()
 			return
 		}
 		claims, err := ParseToken(token)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Token无效"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "Token无效", "error": "Token无效"})
 			c.Abort()
 			return
 		}
 		user, err := ValidateClaimsUser(claims)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Token无效或已失效"})
+			c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "Token无效或已失效", "error": "Token无效或已失效"})
 			c.Abort()
 			return
 		}

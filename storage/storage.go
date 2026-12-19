@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"mime/multipart"
+	"net"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -129,4 +131,26 @@ func NewStorage(config *Config) (Storage, error) {
 	default:
 		return nil, fmt.Errorf("不支持的存储类型: %q", config.Type)
 	}
+}
+
+// normalizeHostPort 给 FTP/SFTP endpoint 补默认端口；已带端口不重复拼，
+// 裸 IPv6 自动加方括号，scheme 前缀会被剥掉。
+func normalizeHostPort(endpoint, scheme, defaultPort string) string {
+	endpoint = strings.TrimSpace(endpoint)
+	endpoint = strings.TrimPrefix(endpoint, scheme+"://")
+	endpoint = strings.TrimSuffix(endpoint, "/")
+	if endpoint == "" {
+		return "localhost:" + defaultPort
+	}
+	if _, port, err := net.SplitHostPort(endpoint); err == nil && port != "" {
+		return endpoint
+	}
+	port, err := strconv.Atoi(defaultPort)
+	if err != nil {
+		return endpoint
+	}
+	if strings.HasPrefix(endpoint, "[") && strings.HasSuffix(endpoint, "]") {
+		return endpoint + ":" + strconv.Itoa(port)
+	}
+	return net.JoinHostPort(endpoint, strconv.Itoa(port))
 }

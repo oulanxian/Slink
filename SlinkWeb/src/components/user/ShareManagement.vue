@@ -20,8 +20,8 @@
             <td>{{ s.expires_at ? formatDate(s.expires_at) : '永久' }}</td>
             <td>{{ formatDate(s.created_at) }}</td>
             <td class="actions">
-              <button type="button" class="btn-sm" @click="copyLink(s)">复制链接</button>
-              <button type="button" class="btn-sm" @click="toggle(s)">{{ s.is_active ? '停用' : '启用' }}</button>
+              <button type="button" class="btn-sm" :disabled="isInvalid(s)" :title="isInvalid(s) ? '分享已失效，链接打不开' : ''" @click="copyLink(s)">复制链接</button>
+              <button type="button" class="btn-sm" :disabled="isInvalid(s) && !s.is_active" :title="isInvalid(s) ? '已过期/次数用完，启用也无法恢复' : ''" @click="toggle(s)">{{ s.is_active ? '停用' : '启用' }}</button>
               <button type="button" class="btn-sm btn-danger" @click="remove(s)">删除</button>
             </td>
           </tr>
@@ -35,6 +35,7 @@
 import { ref, onMounted } from 'vue'
 import PageLayout from '../admin/PageLayout.vue'
 import { shareAPI, type ShareItem } from '../../api'
+import { copyText } from '../../utils/copy'
 import { useMessage } from '../../composables/useMessage'
 
 const { toast, confirm } = useMessage()
@@ -58,6 +59,10 @@ function statusText(s: ShareItem) {
   if (s.max_views > 0 && s.view_count >= s.max_views) return '次数已用完'
   return s.is_active ? '有效' : '已停用'
 }
+/** 已过期或查看次数用完：链接已失效，启用/复制没有意义 */
+function isInvalid(s: ShareItem) {
+  return s.is_expired || (s.max_views > 0 && s.view_count >= s.max_views)
+}
 function statusClass(s: ShareItem) {
   return statusText(s) === '有效' ? 'badge-ok' : 'badge-off'
 }
@@ -66,10 +71,10 @@ function shareUrl(s: ShareItem) {
 }
 async function copyLink(s: ShareItem) {
   try {
-    await navigator.clipboard.writeText(shareUrl(s))
+    await copyText(shareUrl(s))
     toast.success('分享链接已复制')
   } catch {
-    toast.error('复制失败')
+    toast.error('复制失败，请手动复制链接')
   }
 }
 async function toggle(s: ShareItem) {
@@ -117,6 +122,7 @@ onMounted(load)
 .badge-off { background: #fef2f2; color: #b91c1c; }
 .badge-lock { background: #fffbeb; color: #b45309; margin-left: 6px; }
 .actions { text-align: right; white-space: nowrap; }
+.btn-sm:disabled { opacity: .45; cursor: not-allowed; }
 .btn-sm { padding: 6px 12px; margin-left: 6px; background: #fff; border: 1px solid #d1d5db; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .btn-danger { color: #dc2626; border-color: #fecaca; }
 .empty { padding: 32px; text-align: center; color: #9ca3af; }

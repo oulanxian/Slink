@@ -169,8 +169,13 @@
 import { ref, reactive, onMounted } from 'vue'
 import { userAPI } from '@/api'
 import { useMessage } from '@/composables/useMessage'
+import { useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+import { errorMessage } from '@/utils/request'
 
 const { toast } = useMessage()
+const router = useRouter()
+const userStore = useUserStore()
 
 // 表单数据
 const form = reactive({
@@ -244,16 +249,22 @@ const handleSubmit = async () => {
     // 调用API保存用户配置
     const response = await userAPI.updateUserInfo(apiData)
     if (response.data.status) {
+      if (wantsPasswordChange) {
+        // 后端改密后吊销旧 JWT 且不发新 token：明确提示并主动登出，
+        // 不要再用旧 token 拉用户信息被 401 踢走、让用户以为保存失败
+        toast.success('密码已修改，请使用新密码重新登录')
+        userStore.logout()
+        await router.push('/')
+        return
+      }
       await fetchUserInfo()
-      form.oldPassword = ''
-      form.password = ''
-      form.confirmPassword = ''
       toast.success('设置已保存')
     } else {
       toast.error(response.data.message || '保存失败')
     }
   } catch (error) {
-    toast.error((error as any)?.response?.data?.message || '保存失败，请稍后重试')
+    // 旧密码错误是业务 401，页内提示可重试（拦截器已豁免，不会被登出）
+    toast.error(errorMessage(error, '保存失败，请稍后重试'))
   } finally {
     loading.value = false
   }

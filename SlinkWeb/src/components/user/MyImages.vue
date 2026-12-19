@@ -141,6 +141,8 @@ import PageLayout from '../admin/PageLayout.vue'
 import ImagePreviewModal from '../common/ImagePreviewModal.vue'
 import ShareDialog from '../common/ShareDialog.vue'
 import { useMessage } from '../../composables/useMessage'
+import { copyText } from '../../utils/copy'
+import { errorMessage } from '../../utils/request'
 
 const PAGE_SIZE = 20
 const searchKeyword = ref('')
@@ -188,16 +190,12 @@ const onThumbError = (e: Event, image: any) => {
 const loadImages = async () => {
   loading.value = true
   try {
-    // 服务端搜索：keyword/search 参数传给后端；若后端尚未支持，返回后对本页再过滤兜底
+    // 服务端搜索：完全以后端分页结果为准，不再前端二次过滤
+    // （后端按 origin_name/name/path 搜，二次过滤会让总数与列表不一致）
     const response = await imageAPI.getImageList(currentPage.value, PAGE_SIZE, appliedKeyword.value || undefined)
     if (response.data.status) {
-      let list: any[] = Array.isArray(response.data.data) ? response.data.data : []
+      const list: any[] = Array.isArray(response.data.data) ? response.data.data : []
       const total = (response.data as any).total ?? list.length
-      if (appliedKeyword.value) {
-        // 后端支持搜索时这一步无副作用；不支持时至少过滤当前页
-        const q = appliedKeyword.value.toLowerCase()
-        list = list.filter((img) => String(img.origin_name || '').toLowerCase().includes(q))
-      }
       images.value = list
       totalImages.value = total
       totalPages.value = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -206,7 +204,7 @@ const loadImages = async () => {
       selectedIds.value = new Set([...selectedIds.value].filter((id) => pageIds.has(id)))
     }
   } catch (error: any) {
-    toast.error(error?.response?.data?.message || '加载图片列表失败')
+    toast.error(errorMessage(error, '加载图片列表失败'))
   } finally {
     loading.value = false
   }
@@ -264,16 +262,10 @@ const handleCopyLink = async (image: any, linkType: string = 'url') => {
   hideContextMenu()
   const link = buildLink(image, linkType)
   try {
-    await navigator.clipboard.writeText(link)
+    await copyText(link)
     toast.success('链接已复制到剪贴板！')
   } catch {
-    const ta = document.createElement('textarea')
-    ta.value = link
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    document.body.removeChild(ta)
-    toast.success('链接已复制到剪贴板！')
+    toast.error('复制失败，请手动复制链接')
   }
 }
 
@@ -325,10 +317,10 @@ const handleDelete = async (image: any) => {
       if (images.value.length === 1 && currentPage.value > 1) currentPage.value--
       await loadImages()
     } else {
-      toast.error(`删除失败：${response.data.message}`)
+      toast.error(`删除失败：${response.data.message || '未知错误'}`)
     }
   } catch (error: any) {
-    toast.error(`删除失败，请重试：${error.response?.data?.message || error.message}`)
+    toast.error(`删除失败，请重试：${errorMessage(error, '未知错误')}`)
   }
 }
 

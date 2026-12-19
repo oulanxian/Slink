@@ -34,8 +34,8 @@
           </span>
         </div>
         <div class="info-item">
-          <span class="label">用户组ID:</span>
-          <span class="value">{{ user.group_id }}</span>
+          <span class="label">策略组ID:</span>
+          <span class="value">{{ user.policy_group_id ?? '—' }}</span>
         </div>
         <div class="info-item">
           <span class="label">图片数量:</span>
@@ -47,7 +47,7 @@
         </div>
         <div class="info-item">
           <span class="label">已使用:</span>
-          <span class="value">{{ formatCapacity(user.used_size || 0) }}</span>
+          <span class="value">{{ formatUsedSize(user.used_size || 0) }}</span>
         </div>
         <div class="info-item" v-if="user.registered_ip">
           <span class="label">注册IP:</span>
@@ -74,7 +74,7 @@ interface User {
   name: string
   account: string
   is_admin: boolean
-  group_id: number
+  policy_group_id?: number
   image_nums: number
   capacity: number
   used_size?: number
@@ -93,6 +93,14 @@ const emit = defineEmits<{
 
 const handleClose = () => {
   emit('close')
+}
+
+// used_size 后端单位为 MB（api/user.go），不能按字节换算
+const formatUsedSize = (mb: number) => {
+  if (!mb) return '0 MB'
+  if (mb < 1) return `${(mb * 1024).toFixed(2)} KB`
+  if (mb < 1024) return `${mb.toFixed(2)} MB`
+  return `${(mb / 1024).toFixed(2)} GB`
 }
 
 // capacity 单位为字节，0 表示无限制

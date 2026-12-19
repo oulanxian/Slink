@@ -168,6 +168,7 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from '../../utils/request'
 import { ref, computed, onMounted, watch } from 'vue'
 import { adminAPI, imageAPI } from '../../api'
 import { useMessage } from '../../composables/useMessage'
@@ -343,15 +344,7 @@ const filteredImages = computed(() => {
     }
   }
 
-  if (imageSearchKeyword.value.trim()) {
-    const q = imageSearchKeyword.value.trim().toLowerCase()
-    filtered = filtered.filter(
-      (img) =>
-        img.name.toLowerCase().includes(q) ||
-        img.pathname.toLowerCase().includes(q) ||
-        img.strategyName.toLowerCase().includes(q)
-    )
-  }
+  // 搜索已走服务端 keyword，不再本页二次过滤（口径与总数一致）
 
   const byTime = (a: AdminImage, b: AdminImage) =>
     new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
@@ -388,7 +381,12 @@ const handleImageSearch = () => {
 }
 
 watch([selectedImageFilter, selectedStrategyId, selectedMimeFilter, sortOrder], () => {
-  currentPage.value = 1
+  // 筛选/排序只作用当前页：切筛选回第 1 页并重新拉数据，
+  // 否则页码显示 1、画面却是旧页数据，错位
+  if (currentPage.value !== 1) {
+    currentPage.value = 1
+    loadImages()
+  }
 })
 
 
@@ -462,7 +460,7 @@ const handleDelete = async (image: AdminImage) => {
       toast.error(`删除失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    const errorMsg = error.response?.data?.error || error.message || '未知错误'
+    const errorMsg = errorMessage(error, '未知错误')
     toast.error(`删除失败: ${errorMsg}`)
   }
 }

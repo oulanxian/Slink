@@ -19,11 +19,12 @@
       <div v-if="loading" class="empty"><i class="fa fa-spinner fa-spin mr-2"></i>加载中…</div>
       <div v-else-if="tokens.length === 0" class="empty">暂无令牌</div>
       <table v-else class="token-table">
-        <thead><tr><th>名称</th><th>令牌</th><th>创建时间</th><th></th></tr></thead>
+        <thead><tr><th>名称</th><th>令牌前缀</th><th>过期时间</th><th>创建时间</th><th></th></tr></thead>
         <tbody>
           <tr v-for="t in tokens" :key="t.id">
             <td>{{ t.api_name }}</td>
-            <td class="mono">{{ t.token }}</td>
+            <td class="mono" title="仅为前缀，不能用于调用">{{ t.token }}</td>
+            <td>{{ t.expires_at ? formatDate(t.expires_at) : '永不过期' }}</td>
             <td>{{ formatDate(t.created_at) }}</td>
             <td class="actions">
               <button type="button" class="btn-danger" @click="remove(t)">删除</button>
@@ -40,6 +41,7 @@
 import { ref, onMounted } from 'vue'
 import PageLayout from '../admin/PageLayout.vue'
 import { tokenAPI, type PersonalToken } from '../../api'
+import { copyText } from '../../utils/copy'
 import { useMessage } from '../../composables/useMessage'
 
 const { toast, confirm } = useMessage()
@@ -100,10 +102,10 @@ async function remove(t: PersonalToken) {
 
 async function copy(text: string) {
   try {
-    await navigator.clipboard.writeText(text)
+    await copyText(text)
     toast.success('已复制')
   } catch {
-    toast.error('复制失败，请手动复制')
+    toast.error('复制失败，请选中令牌手动复制')
   }
 }
 

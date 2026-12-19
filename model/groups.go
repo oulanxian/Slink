@@ -54,7 +54,7 @@ type GroupConfig struct {
 	WatermarkConfigs  *WatermarkConfig `json:"watermark_configs"`
 }
 
-// WatermarkFontDriver 文字水印（字体文件置于 static/，填相对文件名如 2.ttf）
+// WatermarkFontDriver 文字水印（Font 为空表示用浏览器系统字体；填相对文件名如 myfont.ttf 则从 static/ 加载）
 type WatermarkFontDriver struct {
 	X        int     `json:"x"`
 	Y        int     `json:"y"`
@@ -107,6 +107,23 @@ func NormalizeWatermarkConfig(wc *WatermarkConfig) {
 	}
 	if wc.Drivers.Image == nil {
 		wc.Drivers.Image = &WatermarkImageDriver{Opacity: 100, Position: "bottom-right"}
+	}
+	SanitizeLegacyWatermarkDefaults(wc)
+}
+
+// SanitizeLegacyWatermarkDefaults 清理历史写死的默认水印值：
+// 旧默认字体 2.ttf 在 static/ 下并不存在、旧默认文字是他人域名，
+// 存量库里若仍是这两个值，开水印必报错。读/写路径统一替换为可用默认值；
+// 用户显式配置的其他字体/文字不受影响。
+func SanitizeLegacyWatermarkDefaults(wc *WatermarkConfig) {
+	if wc == nil || wc.Drivers == nil || wc.Drivers.Font == nil {
+		return
+	}
+	if strings.TrimSpace(wc.Drivers.Font.Font) == "2.ttf" {
+		wc.Drivers.Font.Font = ""
+	}
+	if strings.TrimSpace(wc.Drivers.Font.Text) == "image.darkmagic.site" {
+		wc.Drivers.Font.Text = "Slink"
 	}
 }
 
@@ -206,8 +223,8 @@ func NewDefaultGroupConfig() GroupConfig {
 			Drivers: &WatermarkDrivers{
 				Font: &WatermarkFontDriver{
 					X: 10, Y: 10,
-					Font: "2.ttf", Size: 50,
-					Text: "image.darkmagic.site", Angle: 0,
+					Font: "", Size: 50,
+					Text: "Slink", Angle: 0,
 					Color: "#ffffff", Position: "bottom-right",
 				},
 				Image: &WatermarkImageDriver{

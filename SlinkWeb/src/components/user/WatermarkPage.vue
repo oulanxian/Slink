@@ -86,8 +86,12 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { userAPI, imageAPI } from '@/api'
 import { useMessage } from '@/composables/useMessage'
 import { watermarkedFileFromPolicy, type GroupPolicyLike } from '@/utils/watermarkCanvas'
+import { copyText } from '@/utils/copy'
+import { errorMessage } from '@/utils/request'
+import { useUserStore } from '@/stores/user'
 
 const { toast } = useMessage()
+const userStore = useUserStore()
 
 const fileRef = ref<HTMLInputElement | null>(null)
 const file = ref<File | null>(null)
@@ -103,13 +107,14 @@ const previewUrl = ref('')
 const lastLink = ref('')
 
 onMounted(async () => {
+  userStore.getSystemInfo().catch(() => {})
   try {
     const res = await imageAPI.getUploadGroupConfig()
     if (res.data?.status && res.data.data) {
       policy.value = res.data.data as GroupPolicyLike
     }
   } catch (e: any) {
-    loadError.value = e?.response?.data?.error || '无法读取上传策略（水印配置）'
+    loadError.value = errorMessage(e, '无法读取上传策略（水印配置）')
   } finally {
     policyLoaded.value = true
   }
@@ -126,6 +131,9 @@ onMounted(async () => {
       }
       if (d.config?.default_strategy) {
         selectedStrategy.value = d.config.default_strategy
+      }
+      if (strategies.value.length && !strategies.value.some((s) => s.id === selectedStrategy.value)) {
+        selectedStrategy.value = strategies.value[0].id
       }
     }
   } catch {
@@ -172,11 +180,13 @@ async function processAndUpload() {
     const out = await watermarkedFileFromPolicy(
       file.value,
       policy.value,
-      textOverride.value.trim() || undefined
+      textOverride.value.trim() || undefined,
+      userStore.siteName
     )
     const res = await imageAPI.uploadImage(out, undefined, selectedStrategy.value)
     if (res.data?.status && res.data.data?.links?.url) {
       toast.success('已上传')
+      userStore.bumpUsage()
       lastLink.value = res.data.data.links.url
       if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value)
       previewUrl.value = URL.createObjectURL(out)
@@ -184,7 +194,7 @@ async function processAndUpload() {
       toast.error(res.data?.message || '上传失败')
     }
   } catch (e: any) {
-    toast.error(e?.message || e?.response?.data?.error || '处理失败')
+    toast.error(errorMessage(e, '处理失败'))
   } finally {
     busy.value = false
   }
@@ -193,10 +203,10 @@ async function processAndUpload() {
 async function copyLink() {
   if (!lastLink.value) return
   try {
-    await navigator.clipboard.writeText(lastLink.value)
+    await copyText(lastLink.value)
     toast.success('已复制')
   } catch {
-    toast.error('复制失败')
+    toast.error('复制失败，请选中链接手动复制')
   }
 }
 </script>

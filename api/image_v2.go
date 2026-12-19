@@ -39,7 +39,7 @@ func UploadImageV2(c *gin.Context) {
 	userID, exists := c.Get("userID")
 	if !exists {
 		applog.Logger.Warn("upload v2: unauthenticated", "request_id", rid, "handler", "UploadImageV2")
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
@@ -47,12 +47,15 @@ func UploadImageV2(c *gin.Context) {
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
 		applog.Logger.Error("upload v2: get user failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
 	policy, ok := readUserUploadPolicy(c, user)
 	if !ok {
+		return
+	}
+	if !enforceUploadRateLimit(c, user, policy) {
 		return
 	}
 	release, ok := guardUploadRequest(c, policy)
@@ -64,12 +67,12 @@ func UploadImageV2(c *gin.Context) {
 	// 获取文件
 	file, err := c.FormFile("image")
 	if isBodyTooLarge(err) {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件大小超过限制"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"status": false, "message": "文件大小超过限制", "error": "文件大小超过限制"})
 		return
 	}
 	if err != nil {
 		applog.Logger.Warn("upload v2: no file", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "未选择图片"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "未选择图片", "error": "未选择图片"})
 		return
 	}
 
@@ -80,7 +83,7 @@ func UploadImageV2(c *gin.Context) {
 	maxSizeKB := policy.EffectiveMaximumFileSizeKB()
 	if file.Size > int64(maxSizeKB*1024) {
 		applog.Logger.Warn("upload v2: file too large", "request_id", rid, "user_id", userID, "size", file.Size, "max_kb", maxSizeKB)
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB), "error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
 		return
 	}
 
@@ -92,7 +95,7 @@ func UploadImageV2(c *gin.Context) {
 	// 读取上传内容（大小已被策略上限约束，可安全读入内存）
 	data, err := readUploadedFile(file)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传文件失败"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "读取上传文件失败", "error": "读取上传文件失败"})
 		return
 	}
 	if !validateUploadContent(c, policy, data, file.Filename) {
@@ -116,7 +119,7 @@ func UploadImageV2(c *gin.Context) {
 	strategy, strategyConfigData, err := resolveUploadStrategy(model.DB, user, userConfig, c.PostForm("strategy_id"))
 	if err != nil {
 		applog.Logger.Error("upload v2: resolve strategy failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
@@ -128,7 +131,7 @@ func UploadImageV2(c *gin.Context) {
 	imageInfo, err := utils.SaveImageBytesWithStorage(data, file.Filename, userID.(uint), policy.PathNamingRule, policy.FileNamingRule, storageConfig)
 	if err != nil {
 		applog.Logger.Error("upload v2: save storage failed", "request_id", rid, "user_id", userID, "strategy_id", strategy.ID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片失败: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片失败: " + err.Error(), "error": "保存图片失败: " + err.Error()})
 		return
 	}
 
@@ -164,7 +167,7 @@ func UploadImageV2(c *gin.Context) {
 	if err != nil {
 		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload v2: db insert failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return
 	}
 
@@ -180,7 +183,7 @@ func UploadImageV2(c *gin.Context) {
 
 	// 生成图片链接
 	utilsConfig := &utils.StrategyConfig{
-		URL:      strategyConfigData.URL,
+		URL:      rewriteLoopbackStrategyURL(c, strategyConfigData.URL, isLocalStorageType(strategyConfigData.StorageType)),
 		Root:     strategyConfigData.Root,
 		Queries:  strategyConfigData.Queries,
 		AuthType: strategyConfigData.AuthType,
@@ -224,19 +227,22 @@ func UploadImageFromURLV2(c *gin.Context) {
 	// 获取当前用户ID
 	userID, exists := c.Get("userID")
 	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
+		c.JSON(http.StatusUnauthorized, gin.H{"status": false, "message": "用户未认证", "error": "用户未认证"})
 		return
 	}
 
 	// 获取用户信息
 	user, err := model.GetUserByID(model.DB, userID.(uint))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取用户信息失败", "error": "获取用户信息失败"})
 		return
 	}
 
 	policy, ok := readUserUploadPolicy(c, user)
 	if !ok {
+		return
+	}
+	if !enforceUploadRateLimit(c, user, policy) {
 		return
 	}
 	release, ok := guardJSONRequest(c)
@@ -253,7 +259,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 
 	if err := c.ShouldBindJSON(&requestData); err != nil {
 		applog.Logger.Warn("upload url v2: bad json", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数格式错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数格式错误", "error": "请求参数格式错误"})
 		return
 	}
 
@@ -263,7 +269,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.EffectiveMaximumFileSizeKB())
 	if err != nil {
 		applog.Logger.Warn("upload url v2: fetch failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
@@ -296,7 +302,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 	}
 	strategy, strategyConfigData, err := resolveUploadStrategy(model.DB, user, userConfig, strategyIDRaw)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": err.Error(), "error": err.Error()})
 		return
 	}
 
@@ -306,7 +312,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 	imageInfo, err := utils.SaveImageBytesWithStorage(imageData, filename, userID.(uint), policy.PathNamingRule, policy.FileNamingRule, storageConfig)
 	if err != nil {
 		applog.Logger.Error("upload url v2: save storage failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片失败: " + err.Error()})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片失败: " + err.Error(), "error": "保存图片失败: " + err.Error()})
 		return
 	}
 
@@ -345,7 +351,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 	if err != nil {
 		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload url v2: db insert failed", "request_id", rid, "user_id", userID, "error", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "保存图片记录失败", "error": "保存图片记录失败"})
 		return
 	}
 
@@ -355,7 +361,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 
 	// 生成图片链接
 	utilsConfig := &utils.StrategyConfig{
-		URL:      strategyConfigData.URL,
+		URL:      rewriteLoopbackStrategyURL(c, strategyConfigData.URL, isLocalStorageType(strategyConfigData.StorageType)),
 		Root:     strategyConfigData.Root,
 		Queries:  strategyConfigData.Queries,
 		AuthType: strategyConfigData.AuthType,

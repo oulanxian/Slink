@@ -161,7 +161,7 @@ func AdminGetImages(c *gin.Context) {
 			if st, err := model.GetStrategyForStoredImage(model.DB, img.StrategyID); err == nil {
 				entry.name = st.Name
 				entry.isLocal = strategyIsLocal(st)
-				if cfg, err := strategyUtilsConfigFromModel(st); err == nil {
+				if cfg, err := strategyUtilsConfigFromModel(c, st); err == nil {
 					entry.config = cfg
 				}
 			}
@@ -267,9 +267,12 @@ func GetSystemStats(c *gin.Context) {
 
 	uploadLimitStr := "—"
 	postLimitStr := "—"
-	if pol, err := model.GetGlobalUploadPolicy(db); err == nil && pol.MaximumFileSize > 0 {
-		uploadLimitStr = fmt.Sprintf("单文件最大 %d KB", pol.MaximumFileSize)
-		postLimitStr = uploadLimitStr
+	// 单数据源：控制台上传限制读默认上传策略组，与管理页编辑同源
+	if pg, err := model.GetDefaultUploadPolicyGroup(db); err == nil && pg != nil {
+		if pol := pg.ToGroupConfig(); pol.MaximumFileSize > 0 {
+			uploadLimitStr = fmt.Sprintf("单文件最大 %d KB", pol.MaximumFileSize)
+			postLimitStr = uploadLimitStr
+		}
 	}
 
 	stats := gin.H{
