@@ -125,6 +125,8 @@ func processPhotoMetadata(imageID uint) error {
 	}
 	// 语义搜索插件可用时顺带建向量索引（缩略图已生成，喂图便宜）；不可用静默跳过
 	embedPhotoIfAvailable(img)
+	// 人脸/标签/OCR 插件可用时异步喂图（各自失败静默，不阻塞图床）
+	processPhotoPluginsIfAvailable(img)
 	return nil
 }
 

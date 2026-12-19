@@ -1,0 +1,1 @@
+{"arch":"any","available":true,"capabilities":["inpaint","detect_watermark"],"description":"图片修复去水印：框选区域后 MI-GAN 模型 inpainting 补全背景（首次启动自动下载约 28MB 模型与 Python 依赖），模型不可用时降级传统修复。仅用于修复自己拥有权利的图片。","entry":"run.sh","health_path":"/health","id":"dewatermark","memory_mb":512,"name":"去水印","size_mb":360,"version":"0.1.0"}

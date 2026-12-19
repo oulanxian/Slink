@@ -6,10 +6,13 @@ import (
 	"Slink/cache"
 	"Slink/middleware"
 	"Slink/model"
+	"context"
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -126,8 +129,32 @@ func startServer(r *gin.Engine) {
 		MaxHeaderBytes: 1 << 20,
 	}
 	applog.Logger.Info("HTTP 服务监听中", "addr", addr)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		applog.Logger.Error("HTTP 服务退出", "error", err)
-		panic(err)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.ListenAndServe()
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+
+	select {
+	case sig := <-sigCh:
+		applog.Logger.Info("收到退出信号，正在关闭 HTTP 服务", "signal", sig.String())
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			applog.Logger.Warn("HTTP 服务优雅关闭超时，强制关闭", "error", err)
+			_ = srv.Close()
+		}
+		if err := <-errCh; err != nil && err != http.ErrServerClosed {
+			applog.Logger.Error("HTTP 服务退出", "error", err)
+			panic(err)
+		}
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			applog.Logger.Error("HTTP 服务退出", "error", err)
+			panic(err)
+		}
 	}
 }

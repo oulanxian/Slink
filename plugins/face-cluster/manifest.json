@@ -1,0 +1,21 @@
+{
+  "arch": "any",
+  "available": true,
+  "capabilities": [
+    "detect",
+    "detect_batch",
+    "persons",
+    "person_images",
+    "rename",
+    "merge",
+    "delete"
+  ],
+  "description": "人脸检测+聚类分组，按人找照片（YuNet+SFace）。首次启动自动下载约 10MB 模型与 Python 依赖。",
+  "entry": "run.sh",
+  "health_path": "/health",
+  "id": "face-cluster",
+  "memory_mb": 384,
+  "name": "人脸聚类",
+  "size_mb": 180,
+  "version": "0.1.0"
+}

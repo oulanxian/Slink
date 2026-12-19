@@ -231,6 +231,7 @@ func migrateAllTables(db *gorm.DB) error {
 		&GlobalUploadPolicy{},
 		&UploadPolicyGroup{},
 		&ImageMetadata{},
+		&ImageTag{},
 	}
 	for _, t := range tables {
 		if err := db.AutoMigrate(t); err != nil {

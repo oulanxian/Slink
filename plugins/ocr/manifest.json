@@ -1,0 +1,1 @@
+{"arch":"any","available":true,"capabilities":["ocr","ocr_batch","search_text","delete"],"description":"RapidOCR（PP-OCRv4）中文文字识别：截图/票据/文档识别后可按文字搜索。首次启动自动安装约 372MB Python 依赖（含模型）。","entry":"run.sh","health_path":"/health","id":"ocr","memory_mb":512,"name":"OCR 文字识别","size_mb":380,"version":"0.1.0"}

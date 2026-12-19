@@ -46,18 +46,14 @@ func TestManifestValidate(t *testing.T) {
 	if _, err := ParseManifest([]byte(`{"id":"echo"}`)); err == nil {
 		t.Error("不完整 manifest 应解析失败")
 	}
-	// catalog 六条目自身合法；semantic-search 已发布可安装，其余为"即将推出"
+	// catalog 六条目自身合法且均已发布可安装
 	cat := Catalog()
 	if len(cat) != 6 {
 		t.Fatalf("catalog 应有 6 条，实际 %d", len(cat))
 	}
 	for _, mf := range cat {
-		if mf.ID == "semantic-search" {
-			if !mf.IsAvailable() {
-				t.Errorf("catalog 条目 %s 应为 available=true", mf.ID)
-			}
-		} else if mf.IsAvailable() {
-			t.Errorf("catalog 条目 %s 应为 available=false", mf.ID)
+		if !mf.IsAvailable() {
+			t.Errorf("catalog 条目 %s 应为 available=true", mf.ID)
 		}
 		if err := mf.Validate(); err != nil {
 			t.Errorf("catalog 条目 %s 不合法: %v", mf.ID, err)
@@ -294,10 +290,10 @@ func TestInstallFromSourceURL(t *testing.T) {
 		t.Fatalf("转发异常: %v %s", err, res.Body)
 	}
 
-	// catalog 即将推出条目无来源安装应明确报错
+	// catalog 条目无官方下载地址时无来源安装应明确报错
 	if _, err := m.Install(context.Background(), "ocr", InstallRequest{}); err == nil ||
-		!strings.Contains(err.Error(), "即将推出") {
-		t.Fatalf("即将推出条目应报错，实际 %v", err)
+		!strings.Contains(err.Error(), "尚无官方下载地址") {
+		t.Fatalf("无下载地址条目应报错，实际 %v", err)
 	}
 	// id 不一致的包应被拒
 	if _, err := m.Install(context.Background(), "ocr", InstallRequest{SourceURL: srv.URL + "/echo.zip"}); err == nil {

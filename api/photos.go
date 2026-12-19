@@ -35,6 +35,8 @@ type photoRow struct {
 	MetaIsSelfie      bool       `gorm:"column:meta_is_selfie"`
 	MetaIsPanorama    bool       `gorm:"column:meta_is_panorama"`
 	MetaIsFavorite    bool       `gorm:"column:meta_is_favorite"`
+	MetaIsNSFW        bool       `gorm:"column:meta_is_nsfw"`
+	MetaNSFWScore     float64    `gorm:"column:meta_nsfw_score"`
 	MetaGPSLat        *float64   `gorm:"column:meta_gps_lat"`
 	MetaGPSLng        *float64   `gorm:"column:meta_gps_lng"`
 	MetaDHash         int64      `gorm:"column:meta_d_hash"`
@@ -58,6 +60,8 @@ const photoSelect = `images.*,
 	COALESCE(image_metadata.is_selfie,false) AS meta_is_selfie,
 	COALESCE(image_metadata.is_panorama,false) AS meta_is_panorama,
 	COALESCE(image_metadata.is_favorite,false) AS meta_is_favorite,
+	COALESCE(image_metadata.is_nsfw,false) AS meta_is_nsfw,
+	COALESCE(image_metadata.nsfw_score,0) AS meta_nsfw_score,
 	image_metadata.gps_lat AS meta_gps_lat,
 	image_metadata.gps_lng AS meta_gps_lng,
 	COALESCE(image_metadata.d_hash,0) AS meta_d_hash`
@@ -74,6 +78,10 @@ func photoScope(c *gin.Context) (*gorm.DB, bool) {
 		Joins("LEFT JOIN image_metadata ON image_metadata.image_id = images.id")
 	if !isAdminRequest(c) {
 		q = q.Where("images.user_id = ?", uidVal.(uint))
+	}
+	// 敏感图默认隐藏（auto-tag 判定），前端开关传 show_nsfw=1 才显示
+	if c.Query("show_nsfw") != "1" {
+		q = q.Where("COALESCE(image_metadata.is_nsfw, false) = ?", false)
 	}
 	return q, true
 }
@@ -125,8 +133,9 @@ func buildPhotoObjects(c *gin.Context, rows []photoRow) []gin.H {
 			"taken_at": r.takenAt().Unix(), "width": width, "height": height,
 			"thumbnail_url": thumbURL, "camera_model": r.MetaCameraModel,
 			"dominant_color": r.MetaDominantColor,
-			"is_screenshot": r.MetaIsScreenshot, "is_selfie": r.MetaIsSelfie,
+			"is_screenshot":  r.MetaIsScreenshot, "is_selfie": r.MetaIsSelfie,
 			"is_panorama": r.MetaIsPanorama, "is_favorite": r.MetaIsFavorite,
+			"is_nsfw": r.MetaIsNSFW, "nsfw_score": r.MetaNSFWScore,
 		})
 	}
 	return out
@@ -250,7 +259,7 @@ func GetPhotoMemories(c *gin.Context) {
 		memories = append(memories, gin.H{
 			"key": "on-this-day", "title": "那年今日",
 			"subtitle": fmt.Sprintf("%d 张 · %v 年", len(onThisDay), yearList),
-			"count": len(onThisDay), "cover_url": objs[0]["thumbnail_url"], "images": objs,
+			"count":    len(onThisDay), "cover_url": objs[0]["thumbnail_url"], "images": objs,
 		})
 	}
 
@@ -284,7 +293,7 @@ func GetPhotoMemories(c *gin.Context) {
 		memories = append(memories, gin.H{
 			"key": "trip:" + d, "title": d + " 的旅行",
 			"subtitle": fmt.Sprintf("%d 张照片", len(day)),
-			"count": len(day), "cover_url": objs[0]["thumbnail_url"], "images": objs,
+			"count":    len(day), "cover_url": objs[0]["thumbnail_url"], "images": objs,
 		})
 		trips++
 	}
@@ -442,7 +451,7 @@ func GetSmartAlbumImages(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"status": true, "message": "success", "data": gin.H{
 		"images": buildPhotoObjects(c, matched[start:end]),
-		"total": total, "page": page, "limit": limit,
+		"total":  total, "page": page, "limit": limit,
 	}})
 }
 
