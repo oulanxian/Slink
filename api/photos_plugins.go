@@ -37,6 +37,7 @@ import (
 
 const (
 	facePluginID        = "face-cluster"
+	faceInsightPluginID = "face-cluster-insightface"
 	autoTagPluginID     = "auto-tag"
 	ocrPluginID         = "ocr"
 	dewatermarkPluginID = "dewatermark"
@@ -66,6 +67,20 @@ func pluginCapabilityAvailable(pluginID, capability string) bool {
 	return pluginAvailSet[pluginID+"/"+capability]
 }
 
+// activeFacePluginID 人脸插件二选一：默认版（YuNet+SFace，许可干净）与
+// InsightFace 版（SCRFD+ArcFace，精度更高但权重非商业许可）任一可用即可。
+// 两个都运行时优先 InsightFace 版——用户特意装它就是要用它的精度，
+// 默认版此时只作它停掉后的兜底。返回 "" 表示都不可用。
+func activeFacePluginID(capability string) string {
+	if pluginCapabilityAvailable(faceInsightPluginID, capability) {
+		return faceInsightPluginID
+	}
+	if pluginCapabilityAvailable(facePluginID, capability) {
+		return facePluginID
+	}
+	return ""
+}
+
 type pluginCallError struct {
 	status int
 	body   string
@@ -92,7 +107,7 @@ func callPhotoPlugin(ctx context.Context, pluginID, capability string, payload a
 }
 
 var pluginDisplayNames = map[string]string{
-	facePluginID: "人脸聚类", autoTagPluginID: "自动标签", ocrPluginID: "OCR 文字识别",
+	facePluginID: "人脸聚类", faceInsightPluginID: "人脸聚类（InsightFace 版）", autoTagPluginID: "自动标签", ocrPluginID: "OCR 文字识别",
 	dewatermarkPluginID: "智能去水印", upscalePluginID: "AI 超分辨率",
 }
 
@@ -298,8 +313,8 @@ func resizedImageBase64(img *model.Images, maxDim int, quality int) (string, err
 // processPhotoPluginsIfAvailable 上传处理完成后喂各插件（在异步 worker 内，
 // 不阻塞上传响应；每个插件独立失败静默，不影响其它插件与图床）。
 func processPhotoPluginsIfAvailable(img *model.Images) {
-	if pluginCapabilityAvailable(facePluginID, "detect") {
-		feedFaceDetect(img)
+	if pluginID := activeFacePluginID("detect"); pluginID != "" {
+		feedFaceDetect(img, pluginID)
 	}
 	if pluginCapabilityAvailable(autoTagPluginID, "tag") {
 		feedAutoTag(img)
@@ -309,7 +324,7 @@ func processPhotoPluginsIfAvailable(img *model.Images) {
 	}
 }
 
-func feedFaceDetect(img *model.Images) {
+func feedFaceDetect(img *model.Images, pluginID string) {
 	b64, err := resizedImageBase64(img, 1024, 85)
 	if err != nil {
 		applog.Logger.Warn("face detect: read image failed", "image_id", img.ID, "error", err)
@@ -317,7 +332,7 @@ func feedFaceDetect(img *model.Images) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if _, err := callPhotoPlugin(ctx, facePluginID, "detect", gin.H{
+	if _, err := callPhotoPlugin(ctx, pluginID, "detect", gin.H{
 		"image_id": img.ID, "user_id": img.UserID, "image_base64": b64,
 	}); err != nil {
 		applog.Logger.Warn("face detect failed", "image_id", img.ID, "error", err)
@@ -451,7 +466,7 @@ func notifyPhotoPluginsDelete(imageIDs []uint) {
 		_ = model.DeleteImageTags(model.DB, imageIDs)
 	}
 	targets := []struct{ id, cap string }{
-		{facePluginID, "delete"}, {autoTagPluginID, "delete"}, {ocrPluginID, "delete"},
+		{facePluginID, "delete"}, {faceInsightPluginID, "delete"}, {autoTagPluginID, "delete"}, {ocrPluginID, "delete"},
 	}
 	for _, t := range targets {
 		if !pluginCapabilityAvailable(t.id, t.cap) {
@@ -479,13 +494,14 @@ func personIDValue(s string) any {
 
 // GetPhotoPersons GET /api/photos/persons 人物列表（头像墙）
 func GetPhotoPersons(c *gin.Context) {
-	if !pluginCapabilityAvailable(facePluginID, "persons") {
+	faceID := activeFacePluginID("persons")
+	if faceID == "" {
 		photoPluginUnavailable(c, facePluginID)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
-	raw, err := callPhotoPlugin(ctx, facePluginID, "persons", gin.H{
+	raw, err := callPhotoPlugin(ctx, faceID, "persons", gin.H{
 		"user_id": semanticUserID(c),
 	})
 	if err != nil {
@@ -553,7 +569,8 @@ func GetPhotoPersons(c *gin.Context) {
 
 // GetPersonImages GET /api/photos/persons/:id/images?page&limit
 func GetPersonImages(c *gin.Context) {
-	if !pluginCapabilityAvailable(facePluginID, "person_images") {
+	faceID := activeFacePluginID("person_images")
+	if faceID == "" {
 		photoPluginUnavailable(c, facePluginID)
 		return
 	}
@@ -564,7 +581,7 @@ func GetPersonImages(c *gin.Context) {
 	limit := parseSemanticLimit(c)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
-	raw, err := callPhotoPlugin(ctx, facePluginID, "person_images", gin.H{
+	raw, err := callPhotoPlugin(ctx, faceID, "person_images", gin.H{
 		"person_id": personIDValue(c.Param("id")), "user_id": semanticUserID(c),
 		"page": page, "limit": limit,
 	})
@@ -600,13 +617,14 @@ func RenamePerson(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请输入人物名称", "error": "请输入人物名称"})
 		return
 	}
-	if !pluginCapabilityAvailable(facePluginID, "rename") {
+	faceID := activeFacePluginID("rename")
+	if faceID == "" {
 		photoPluginUnavailable(c, facePluginID)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
 	defer cancel()
-	if _, err := callPhotoPlugin(ctx, facePluginID, "rename", gin.H{
+	if _, err := callPhotoPlugin(ctx, faceID, "rename", gin.H{
 		"person_id": personIDValue(c.Param("id")), "user_id": semanticUserID(c),
 		"name": strings.TrimSpace(body.Name),
 	}); err != nil {
@@ -629,13 +647,14 @@ func MergePersons(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "参数错误", "error": "参数错误"})
 		return
 	}
-	if !pluginCapabilityAvailable(facePluginID, "merge") {
+	faceID := activeFacePluginID("merge")
+	if faceID == "" {
 		photoPluginUnavailable(c, facePluginID)
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
-	if _, err := callPhotoPlugin(ctx, facePluginID, "merge", gin.H{
+	if _, err := callPhotoPlugin(ctx, faceID, "merge", gin.H{
 		"from_id": json.RawMessage(body.FromID), "to_id": json.RawMessage(body.ToID),
 		"user_id": semanticUserID(c),
 	}); err != nil {
@@ -1023,17 +1042,24 @@ var pluginBackfillCaps = map[string]struct {
 	maxDim   int
 	quality  int
 }{
-	facePluginID:    {"detect_batch", 1024, 85},
-	autoTagPluginID: {"tag_batch", thumbWidth, 82},
-	ocrPluginID:     {"ocr_batch", 2000, 88},
+	facePluginID:        {"detect_batch", 1024, 85},
+	faceInsightPluginID: {"detect_batch", 1024, 85},
+	autoTagPluginID:     {"tag_batch", thumbWidth, 82},
+	ocrPluginID:         {"ocr_batch", 2000, 88},
 }
 
-// PluginBackfillPhotos POST /api/admin/photos/plugin-backfill?plugin=face-cluster|auto-tag|ocr
+// PluginBackfillPhotos POST /api/admin/photos/plugin-backfill?plugin=face-cluster|face-cluster-insightface|auto-tag|ocr
+// plugin=face-cluster 时自动选当前可用的人脸插件（InsightFace 版优先）。
 func PluginBackfillPhotos(c *gin.Context) {
 	pluginID := strings.TrimSpace(c.Query("plugin"))
+	if pluginID == facePluginID {
+		if active := activeFacePluginID("detect_batch"); active != "" {
+			pluginID = active
+		}
+	}
 	spec, valid := pluginBackfillCaps[pluginID]
 	if !valid {
-		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "plugin 参数须为 face-cluster、auto-tag 或 ocr", "error": "plugin 参数不合法"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "plugin 参数须为 face-cluster、face-cluster-insightface、auto-tag 或 ocr", "error": "plugin 参数不合法"})
 		return
 	}
 	if !pluginCapabilityAvailable(pluginID, spec.batchCap) {

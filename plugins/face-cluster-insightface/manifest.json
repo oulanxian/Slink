@@ -1,0 +1,21 @@
+{
+  "arch": "any",
+  "available": true,
+  "capabilities": [
+    "detect",
+    "detect_batch",
+    "persons",
+    "person_images",
+    "rename",
+    "merge",
+    "delete"
+  ],
+  "description": "人脸聚类 InsightFace 版（SCRFD+ArcFace，精度更高）。⚠️ 模型权重为非商业研究许可：插件代码开源、核心不分发权重，首次启动由你的机器从 InsightFace 官方下载，下载即表示你自行确认许可并承担合规责任；商用请用默认版人脸聚类。首次启动下载约 281MB 模型包 + Python 依赖。",
+  "entry": "run.sh",
+  "health_path": "/health",
+  "id": "face-cluster-insightface",
+  "memory_mb": 640,
+  "name": "人脸聚类（InsightFace 版）",
+  "size_mb": 360,
+  "version": "0.1.0"
+}

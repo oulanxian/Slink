@@ -46,10 +46,10 @@ func TestManifestValidate(t *testing.T) {
 	if _, err := ParseManifest([]byte(`{"id":"echo"}`)); err == nil {
 		t.Error("不完整 manifest 应解析失败")
 	}
-	// catalog 六条目自身合法且均已发布可安装
+	// catalog 七条目自身合法且均已发布可安装
 	cat := Catalog()
-	if len(cat) != 6 {
-		t.Fatalf("catalog 应有 6 条，实际 %d", len(cat))
+	if len(cat) != 7 {
+		t.Fatalf("catalog 应有 7 条，实际 %d", len(cat))
 	}
 	for _, mf := range cat {
 		if !mf.IsAvailable() {
@@ -178,9 +178,9 @@ func TestInstallStartForwardStopUninstall(t *testing.T) {
 	if !found {
 		t.Fatal("新实例未恢复 echo 安装状态")
 	}
-	// 目录六条目 + echo 共 7 条
-	if got := len(m.List()); got != 7 {
-		t.Fatalf("List 应为 7 条，实际 %d", got)
+	// 目录七条目 + echo 共 8 条
+	if got := len(m.List()); got != 8 {
+		t.Fatalf("List 应为 8 条，实际 %d", got)
 	}
 
 	// 已装未运行转发报 plugin_not_running

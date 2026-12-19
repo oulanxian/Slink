@@ -185,6 +185,13 @@ func Catalog() []Manifest {
 			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
+			ID: "face-cluster-insightface", Name: "人脸聚类（InsightFace 版）",
+			Description: "SCRFD+ArcFace 人脸聚类，精度更高。⚠️ 模型权重为非商业研究许可：核心不分发权重，首次启动由你的机器从 InsightFace 官方下载，下载即自行确认许可并承担合规责任；商用请用默认版人脸聚类",
+			Version:     "0.1.0", Capabilities: []string{"detect", "detect_batch", "persons", "person_images", "rename", "merge", "delete"},
+			SizeMB: 360, MemoryMB: 640, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
+		},
+		{
 			ID: "auto-tag", Name: "自动标签",
 			Description: "上传自动打标（猫/食物/建筑/文档等），含 NSFW 检测",
 			Version:     "0.1.0", Capabilities: []string{"tag", "tag_batch", "delete"},
