@@ -10,6 +10,7 @@ const adminOnlyRoutes = [
   '/admin/upload-policy',
   '/admin/settings',
   '/admin/storage',
+  '/admin/plugins',
 ]
 
 export function setupRouterGuards(router: Router) {

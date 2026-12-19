@@ -58,6 +58,8 @@ func SetupRouter() *gin.Engine {
 		configureUserRoutes(apiGroup)
 		configureTokenRoutes(apiGroup)
 		configureShareRoutes(apiGroup)
+		configurePhotoRoutes(apiGroup)
+		api.RegisterPluginRoutes(apiGroup)
 		apiGroup.POST("/share/:code", api.GetShare)
 		configureAdminRoutes(apiGroup)
 		configureStorageRoutes(apiGroup)
@@ -121,6 +123,21 @@ func configureShareRoutes(apiGroup *gin.RouterGroup) {
 	}
 }
 
+func configurePhotoRoutes(apiGroup *gin.RouterGroup) {
+	// 缩略图自带私有签名/登录态校验，<img> 直用，不挂 JWT 中间件
+	apiGroup.GET("/photos/thumbnail/:id", api.ServePhotoThumbnail)
+	photoGroup := apiGroup.Group("/photos")
+	photoGroup.Use(middleware.JWTAuthMiddleware())
+	{
+		photoGroup.GET("/timeline", api.GetPhotoTimeline)
+		photoGroup.GET("/memories", api.GetPhotoMemories)
+		photoGroup.GET("/albums/smart", api.GetSmartAlbums)
+		photoGroup.GET("/albums/smart/:key/images", api.GetSmartAlbumImages)
+		photoGroup.GET("/duplicates", api.GetPhotoDuplicates)
+		photoGroup.POST("/:id/favorite", api.TogglePhotoFavorite)
+	}
+}
+
 func configureAdminRoutes(apiGroup *gin.RouterGroup) {
 	adminGroup := apiGroup.Group("/admin")
 	adminGroup.Use(middleware.JWTAuthMiddleware())
@@ -142,6 +159,7 @@ func configureAdminRoutes(apiGroup *gin.RouterGroup) {
 		adminGroup.POST("/backup/import", api.ImportFullBackup)
 		adminGroup.GET("/stats", api.GetSystemStats)
 		adminGroup.GET("/images", api.AdminGetImages)
+		adminGroup.POST("/photos/backfill", api.BackfillPhotos)
 
 		adminGroup.GET("/users", api.GetUsers)
 		adminGroup.POST("/users", api.CreateUser)
