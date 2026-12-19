@@ -55,3 +55,61 @@ a,
     padding: 0;
   }
 }
+
+/* ============ 移动端 App 化（≤768px）：触控/防缩放/防溢出 ============ */
+@media (max-width: 768px) {
+  html, body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    min-height: 100dvh;
+    overscroll-behavior-y: none;
+  }
+  /* 输入框 ≥16px，iOS 聚焦不自动放大页面 */
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  /* 触控目标 ≥44px */
+  button,
+  [role='button'],
+  input[type='submit'],
+  input[type='button'] {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  a {
+    touch-action: manipulation;
+  }
+  /* 表格：容器横滑，不撑破页面 */
+  div:has(> table),
+  section:has(> table) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  table {
+    min-width: 560px;
+  }
+  /* 长链接/路径/代码不溢出 */
+  code, pre {
+    word-break: break-all;
+    white-space: pre-wrap;
+  }
+  img {
+    max-width: 100%;
+  }
+  /* 弹窗贴合小屏 */
+  .modal-backdrop {
+    padding: 12px;
+    align-items: flex-end;
+  }
+}
+
+/* 移动端极简：详细控件降噪（统计卡紧凑、说明文字隐藏） */
+@media (max-width: 768px) {
+  .stats-grid { grid-template-columns: repeat(2, 1fr) !important; gap: 10px !important; }
+  .stat-card { padding: 14px !important; }
+  .page-description { display: none; }
+}

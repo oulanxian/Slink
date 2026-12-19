@@ -136,15 +136,11 @@
     <!-- 主要内容区 -->
     <div class="main-content" :class="{ 'main-content-mobile': isMobile }">
       <!-- 顶部导航栏 -->
-      <header class="header">
+      <header class="header" :class="{ 'header-hidden-mobile': isMobile && (!isSecondaryRoute || $route.name === 'admin-me') }">
         <!-- 汉堡菜单按钮 - 只在移动端显示 -->
-        <button
-          v-if="isMobile"
-          @click="toggleMobileMenu"
-          class="mobile-menu-btn"
-        >
-          <i class="fa fa-bars"></i>
-        </button>
+        <router-link v-if="isMobile && isSecondaryRoute && $route.name !== 'admin-me'" to="/admin/me" class="mobile-back-btn">
+          <i class="fa fa-angle-left"></i>
+        </router-link>
 
         <div class="header-title">
           <i class="fa fa-cloud-upload mr-2"></i>
@@ -168,23 +164,27 @@
 
       <!-- 主要内容 -->
       <main class="main">
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <transition name="page" mode="out-in">
+            <component :is="Component" :key="$route.name" />
+          </transition>
+        </router-view>
       </main>
     </div>
 
-    <!-- 移动端底部导航：常用入口一键直达，其余走左上角抽屉菜单 -->
+    <!-- 移动端底部导航：极简四项，管理入口全收进「我的」 -->
     <nav v-if="isMobile" class="mobile-tabbar">
-      <router-link to="/admin" class="tab-item" :class="{ active: $route.name === 'admin-upload' }">
-        <i class="fa fa-cloud-upload"></i><span>上传</span>
-      </router-link>
       <router-link to="/admin/photos" class="tab-item" :class="{ active: $route.name === 'admin-photos' }">
         <i class="fa fa-camera"></i><span>照片</span>
       </router-link>
-      <router-link to="/admin/images" class="tab-item" :class="{ active: $route.name === 'admin-images' }">
-        <i class="fa fa-image"></i><span>我的图片</span>
+      <router-link to="/admin" class="tab-item" :class="{ active: $route.name === 'admin-upload' }">
+        <i class="fa fa-cloud-upload"></i><span>上传</span>
       </router-link>
-      <router-link to="/admin/dashboard" class="tab-item" :class="{ active: $route.name === 'admin-dashboard' }">
-        <i class="fa fa-tachometer"></i><span>仪表盘</span>
+      <router-link to="/admin/images" class="tab-item" :class="{ active: $route.name === 'admin-images' }">
+        <i class="fa fa-image"></i><span>图库</span>
+      </router-link>
+      <router-link to="/admin/me" class="tab-item" :class="{ active: isSecondaryRoute }">
+        <i class="fa fa-user-circle-o"></i><span>我的</span>
       </router-link>
     </nav>
   </div>
@@ -275,7 +275,9 @@ const pageTitle = computed(() => {
     case 'admin-dashboard':
       return '仪表盘'
     case 'admin-images':
-      return '我的图片'
+      return '图库'
+    case 'admin-me':
+      return '我的'
     case 'admin-photos':
       return '照片'
     case 'admin-plugins':
@@ -330,6 +332,27 @@ const closeMobileMenu = () => {
   isMobileMenuOpen.value = false
 }
 
+// 底栏四项之外的页面归「我的」高亮
+const isSecondaryRoute = computed(() =>
+  !['admin-upload', 'admin-photos', 'admin-images'].includes(String(route.name))
+)
+
+// 抽屉手势：左边缘右滑打开，抽屉内左滑关闭（App 式控制）
+let touchStartX = 0
+let touchStartY = 0
+const onTouchStart = (e: TouchEvent) => {
+  touchStartX = e.touches[0].clientX
+  touchStartY = e.touches[0].clientY
+}
+const onTouchEnd = (e: TouchEvent) => {
+  if (!isMobile.value) return
+  const dx = e.changedTouches[0].clientX - touchStartX
+  const dy = e.changedTouches[0].clientY - touchStartY
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return
+  if (!isMobileMenuOpen.value && touchStartX < 28 && dx > 0) isMobileMenuOpen.value = true
+  else if (isMobileMenuOpen.value && dx < 0) isMobileMenuOpen.value = false
+}
+
 // 生命周期
 onMounted(() => {
   // Font Awesome 已在 main.ts 本地打包引入
@@ -339,12 +362,16 @@ onMounted(() => {
 
   // 监听窗口大小变化
   window.addEventListener('resize', updateMobileStatus)
+  window.addEventListener('touchstart', onTouchStart, { passive: true })
+  window.addEventListener('touchend', onTouchEnd, { passive: true })
 
   loadSidebarUsage()
 })
 
 onUnmounted(() => {
   window.removeEventListener('resize', updateMobileStatus)
+  window.removeEventListener('touchstart', onTouchStart)
+  window.removeEventListener('touchend', onTouchEnd)
 })
 
 watch(() => route.name, () => {
@@ -357,6 +384,15 @@ watch(() => userStore.usageVersion, () => {
 </script>
 
 <style scoped>
+/* 页面切换过渡（App 式淡入上移） */
+.page-enter-active { transition: opacity 0.18s ease, transform 0.18s ease; }
+.page-leave-active { transition: opacity 0.12s ease; }
+.page-enter-from { opacity: 0; transform: translateY(8px); }
+.page-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active, .page-leave-active { transition: none; }
+}
+
 /* 移动端遮罩层 */
 .mobile-overlay {
   position: fixed;
@@ -382,7 +418,10 @@ watch(() => userStore.usageVersion, () => {
   top: 0;
   z-index: 30;
   transform: translateX(-100%);
-  transition: transform 0.3s ease;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
 .sidebar-mobile-open {
@@ -604,10 +643,30 @@ watch(() => userStore.usageVersion, () => {
 
   .main-content {
     margin-left: 0;
+    min-width: 0;
+    max-width: 100vw;
   }
 
   .header {
-    padding: 0 16px;
+    padding: env(safe-area-inset-top) 12px 0;
+    height: calc(56px + env(safe-area-inset-top));
+    position: sticky;
+    top: 0;
+    z-index: 15;
+  }
+  .mobile-menu-btn {
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+  }
+  .logout-btn {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .nav-item a {
+    min-height: 48px;
+    font-size: 15px;
   }
 
   .header-title {
@@ -631,10 +690,16 @@ watch(() => userStore.usageVersion, () => {
     min-width: 36px;
   }
 
+  .header-hidden-mobile { display: none; }
+  .mobile-back-btn {
+    min-width: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
+    font-size: 26px; color: #374151; text-decoration: none; margin-right: 2px;
+  }
+  .header-user .user-role, .header-user .logout-btn { display: none; }
   .main {
-    padding: 16px 12px;
-    /* 给底部导航留出空间，避免内容被遮住 */
-    padding-bottom: 76px;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 16px;
+    /* 给底部导航留出空间，避免内容被遮住（含刘海屏 safe-area） */
+    padding-bottom: calc(72px + env(safe-area-inset-bottom));
   }
 }
 
@@ -644,7 +709,7 @@ watch(() => userStore.usageVersion, () => {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 56px;
+  height: calc(56px + env(safe-area-inset-bottom));
   background-color: #fff;
   border-top: 1px solid #e5e7eb;
   display: flex;
@@ -667,6 +732,16 @@ watch(() => userStore.usageVersion, () => {
 }
 .tab-item.active {
   color: #3b82f6;
+}
+.tab-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+}
+.tab-item:active {
+  opacity: 0.6;
 }
 
 /* 滚动条样式 */

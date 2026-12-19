@@ -4,6 +4,7 @@
     description="查看和管理您上传的所有图片"
     icon-class="fa fa-picture-o"
   >
+    <div class="mobile-page-title">图库</div>
     <div class="action-bar">
       <div class="search-box">
         <input
@@ -15,6 +16,7 @@
         >
         <i class="fa fa-search search-icon"></i>
       </div>
+      <button type="button" class="mobile-select-btn" @click="toggleSelectMode">{{ selectMode ? '取消' : '选择' }}</button>
       <div class="batch-actions">
         <label class="select-all">
           <input type="checkbox" :checked="allPageSelected" @change="toggleSelectPage" /> 全选本页
@@ -40,7 +42,10 @@
         class="image-card"
         :class="{ selected: selectedIds.has(image.id) }"
         @contextmenu.prevent="showContextMenu($event, image)"
-        @click="handleView(image)"
+        @click="onCardClick(image)"
+        @touchstart.passive="onPressStart(image)"
+        @touchend.passive="onPressEnd"
+        @touchmove.passive="onPressEnd"
       >
         <div class="image-container">
           <img
@@ -50,7 +55,7 @@
             loading="lazy"
             @error="onThumbError($event, image)"
           >
-          <label class="select-checkbox" @click.stop>
+          <label class="select-checkbox" :class="{ 'in-select-mode': selectMode }" @click.stop>
             <input type="checkbox" :checked="selectedIds.has(image.id)" @change="toggleSelect(image.id)" />
           </label>
           <div class="image-overlay">
@@ -95,6 +100,12 @@
       <div class="menu-item delete" @click="handleDelete(contextMenu.image)"><i class="fa fa-trash"></i>删除图片</div>
     </div>
 
+    <div v-if="selectMode" class="mobile-batch-bar">
+      <span>已选 {{ selectedIds.size }} 张</span>
+      <button type="button" @click="toggleSelectPage">{{ allPageSelected ? '取消全选' : '全选' }}</button>
+      <button type="button" class="bar-delete" :disabled="selectedIds.size === 0 || batchDeleting" @click="handleBatchDelete">删除</button>
+    </div>
+
     <div class="pagination">
       <button class="page-btn" :disabled="currentPage === 1" @click="prevPage">
         <i class="fa fa-chevron-left"></i>
@@ -129,6 +140,10 @@
       v-if="preview.show"
       :url="preview.url"
       :name="preview.name"
+      :has-prev="preview.index > 0"
+      :has-next="preview.index < images.length - 1"
+      @prev="stepPreview(-1)"
+      @next="stepPreview(1)"
       @close="preview.show = false"
     />
   </PageLayout>
@@ -158,7 +173,8 @@ const selectedIds = ref<Set<number>>(new Set())
 const { toast, confirm } = useMessage()
 
 const contextMenu = ref({ show: false, x: 0, y: 0, image: null as any })
-const preview = ref({ show: false, url: '', name: '' })
+const preview = ref({ show: false, url: '', name: '', index: 0 })
+const selectMode = ref(false)
 const shareTarget = ref<any>(null)
 const renameOpen = ref(false)
 const renameTarget = ref<any>(null)
@@ -239,7 +255,34 @@ onUnmounted(() => document.removeEventListener('click', hideContextMenu))
 
 const handleView = (image: any) => {
   hideContextMenu()
-  preview.value = { show: true, url: fixImageUrl(image.links?.url || ''), name: image.origin_name || '' }
+  preview.value = { show: true, url: fixImageUrl(image.links?.url || ''), name: image.origin_name || '', index: Math.max(0, images.value.indexOf(image)) }
+}
+const stepPreview = (d: number) => {
+  const i = preview.value.index + d
+  if (i < 0 || i >= images.value.length) return
+  handleView(images.value[i])
+}
+// 移动端多选：长按进入，点选切换；桌面保持原点击预览
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+let longPressed = false
+const onPressStart = (image: any) => {
+  longPressed = false
+  pressTimer = setTimeout(() => {
+    longPressed = true
+    selectMode.value = true
+    if (!selectedIds.value.has(image.id)) toggleSelect(image.id)
+    navigator.vibrate?.(10)
+  }, 480)
+}
+const onPressEnd = () => { if (pressTimer) clearTimeout(pressTimer) }
+const onCardClick = (image: any) => {
+  if (longPressed) { longPressed = false; return }
+  if (selectMode.value && window.innerWidth < 768) toggleSelect(image.id)
+  else handleView(image)
+}
+const toggleSelectMode = () => {
+  selectMode.value = !selectMode.value
+  if (!selectMode.value) selectedIds.value = new Set()
 }
 
 // 链接生成带转义，避免文件名注入 HTML/Markdown
@@ -654,8 +697,12 @@ const nextPage = () => {
   }
   
   .images-grid {
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .batch-actions {
+    flex-wrap: wrap;
+    gap: 10px;
   }
   
   .image-container {
@@ -677,4 +724,35 @@ const nextPage = () => {
 .btn-cancel { padding:9px 18px; border:1px solid #d1d5db; background:#fff; border-radius:8px; cursor:pointer; }
 .btn-save { padding:9px 18px; border:none; background:#3b82f6; color:#fff; border-radius:8px; cursor:pointer; }
 .btn-save:disabled { opacity:.6; cursor:not-allowed; }
-</style> 
+
+.mobile-page-title, .mobile-select-btn, .mobile-batch-bar { display: none; }
+@media (max-width: 768px) {
+  .mobile-page-title { display: block; font-size: 22px; font-weight: 700; color: #111827; margin-bottom: 10px; }
+  .action-bar { flex-direction: row; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .search-box { flex: 1; width: auto; }
+  .batch-actions, .loading-indicator { display: none !important; }
+  .mobile-select-btn {
+    display: block; min-height: 44px; padding: 0 6px; border: none; background: none;
+    color: #3b82f6; font-size: 15px; cursor: pointer; flex: 0 0 auto;
+  }
+  .images-grid { grid-template-columns: repeat(3, 1fr); gap: 2px; }
+  .image-card { border-radius: 4px; box-shadow: none; }
+  .image-container { height: auto; aspect-ratio: 1; }
+  .image-info, .image-overlay, .delete-btn { display: none !important; }
+  .select-checkbox { display: none; }
+  .select-checkbox.in-select-mode { display: block; }
+  .select-checkbox input { width: 20px; height: 20px; accent-color: #3b82f6; }
+  .pagination .page-info { font-size: 13px; }
+  .mobile-batch-bar {
+    display: flex; position: fixed; left: 12px; right: 12px;
+    bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 21;
+    align-items: center; gap: 14px; padding: 10px 16px;
+    background: #fff; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.16);
+    font-size: 14px; color: #374151;
+  }
+  .mobile-batch-bar span { flex: 1; }
+  .mobile-batch-bar button { border: none; background: none; font-size: 15px; color: #3b82f6; cursor: pointer; min-height: 44px; }
+  .mobile-batch-bar .bar-delete { color: #dc2626; font-weight: 600; }
+  .mobile-batch-bar .bar-delete:disabled { color: #d1d5db; }
+}
+</style>

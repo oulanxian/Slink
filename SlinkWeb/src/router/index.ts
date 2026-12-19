@@ -22,6 +22,7 @@ const router = createRouter({
         { path: 'dashboard', name: 'admin-dashboard', component: () => import('../components/user/Dashboard.vue') },
         { path: 'images', name: 'admin-images', component: () => import('../components/user/MyImages.vue') },
         { path: 'photos', name: 'admin-photos', component: () => import('../components/user/Photos.vue') },
+        { path: 'me', name: 'admin-me', component: () => import('../components/user/MobileMe.vue') },
         { path: 'tokens', name: 'admin-tokens', component: () => import('../components/user/TokenManagement.vue') },
         { path: 'shares', name: 'admin-shares', component: () => import('../components/user/ShareManagement.vue') },
         { path: 'basic-settings', name: 'admin-basic-settings', component: () => import('../components/user/BasicSettings.vue') },

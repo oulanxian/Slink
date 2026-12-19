@@ -3,7 +3,8 @@
     <div class="upload-card">
       <div class="card-header">
         <div class="header-left">
-          <h2 class="text-xl font-bold text-neutral-800 mb-2">
+          <div class="mobile-page-title">上传</div>
+          <h2 class="text-xl font-bold text-neutral-800 mb-2 desktop-title">
             <i class="fa fa-cloud-upload mr-2 text-primary"></i>
             Image Upload
           </h2>
@@ -14,7 +15,7 @@
             <i class="fa fa-tint mr-1"></i>上传策略已启用水印，上传时将按策略叠加水印（可在队列上方关闭；GIF 仅处理首帧、WebP 会转为 PNG）。
           </p>
         </div>
-        <div class="header-right">
+        <div class="header-right" v-show="!isMobile || showMore">
           <div class="strategy-selector">
             <label class="strategy-label">
               <i class="fa fa-database mr-2"></i>
@@ -46,12 +47,9 @@
         <div class="upload-icon">
           <i class="fa fa-cloud-upload text-5xl text-neutral-300"></i>
         </div>
-        <h3 class="text-lg font-medium text-neutral-700 mb-2">
-          拖拽文件到这里，支持多文件同时上传
-        </h3>
-        <p class="text-neutral-500 text-sm">
-          点击选择文件，或将图片拖到此处
-        </p>
+        <h3 class="text-lg font-medium text-neutral-700 mb-2 upload-hint-desktop">拖拽文件到这里，支持多文件同时上传</h3>
+        <h3 class="text-lg font-medium text-neutral-700 mb-2 upload-hint-mobile">点这里选照片</h3>
+        <p class="text-neutral-500 text-sm upload-hint-desktop">点击选择文件，或将图片拖到此处</p>
         <input 
           ref="fileInput"
           type="file" 
@@ -62,8 +60,11 @@
         />
       </div>
 
+      <button v-if="isMobile" type="button" class="more-toggle" @click="showMore = !showMore">
+        更多选项 <i class="fa" :class="showMore ? 'fa-angle-up' : 'fa-angle-down'"></i>
+      </button>
       <!-- URL 上传区域 -->
-      <div class="url-upload-section">
+      <div class="url-upload-section" v-show="!isMobile || showMore">
         <div class="url-upload-header">
           <h3 class="text-md font-medium text-neutral-700 mb-2">
             <i class="fa fa-link mr-2 text-primary"></i>
@@ -184,7 +185,13 @@
          </div>
        </div>
 
-             <!-- 链接生成区域 -->
+             <div v-if="isMobile && recentImages.length" class="recent-strip">
+        <div class="recent-title">最近上传</div>
+        <div class="recent-row">
+          <img v-for="image in recentImages" :key="image.id" :src="fixImageUrl(image.links?.thumbnail_url || image.links?.url)" :alt="image.origin_name" @click="copyRecent(image)" />
+        </div>
+      </div>
+      <!-- 链接生成区域 -->
                <div v-if="uploadedImages.length > 0" class="link-generator">
           <div class="tab-container">
            <div class="tab-header">
@@ -223,7 +230,7 @@
        </div>
       
       <!-- 上传须知 -->
-      <div class="upload-notice">
+      <div class="upload-notice" v-show="!isMobile || showMore">
         <h4 class="font-medium text-sm mb-3 flex items-center">
           <i class="fa fa-exclamation-triangle mr-2 text-orange-500"></i>
           上传须知
@@ -258,6 +265,10 @@ import { errorMessage } from '../../utils/request'
 import { useUserStore } from '../../stores/user'
 
 const { toast } = useMessage()
+const isMobile = ref(false)
+const showMore = ref(false)
+const recentImages = ref<any[]>([])
+const copyRecent = async (image: any) => { await copyText(fixImageUrl(image.links?.url || '')); toast.success('链接已复制') }
 const userStore = useUserStore()
 const pendingUploadStore = usePendingUploadStore()
 
@@ -336,6 +347,9 @@ const linkTabs = [
 const totalImages = ref(0)
 
 onMounted(async () => {
+  isMobile.value = window.innerWidth < 768
+  if (isMobile.value) imageAPI.getImageList(1, 12).then(r => { if (r.data.status) recentImages.value = Array.isArray(r.data.data) ? r.data.data : [] }).catch(() => {})
+  window.addEventListener('resize', () => { isMobile.value = window.innerWidth < 768 })
   userStore.getSystemInfo().catch(() => {})
   await Promise.all([loadUserConfigAndStrategies(), loadPolicy(), loadTotalImages()])
   const fromHome = pendingUploadStore.takeFiles()
@@ -1763,4 +1777,39 @@ const copyImageLink = async (index: number) => {
 .watermark-toggle { font-size:13px; color:#92400e; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
 .upload-all-btn { margin-left:auto; padding:8px 18px; background:#3b82f6; color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:14px; }
 .upload-all-btn:disabled { opacity:.55; cursor:not-allowed; }
-</style> 
+
+.more-toggle { display: none; }
+.recent-strip { display: none; }
+@media (max-width: 768px) {
+  .upload-card { box-shadow: none; background: transparent; padding: 0; }
+  .card-header { margin-bottom: 12px; }
+  .header-left h2 { font-size: 22px; text-align: left; }
+  .header-left p { display: none; }
+  .upload-area { padding: 56px 16px; border-radius: 16px; background: #fff; }
+  .more-toggle {
+    display: flex; width: 100%; align-items: center; justify-content: center; gap: 6px;
+    margin-top: 14px; min-height: 48px; border: none; border-radius: 12px;
+    background: #fff; color: #4b5563; font-size: 15px; cursor: pointer;
+  }
+  .recent-strip { display: block; margin-top: 18px; }
+  .recent-title { font-size: 15px; font-weight: 600; color: #374151; margin-bottom: 8px; }
+  .recent-row { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .recent-row img { width: 76px; height: 76px; object-fit: cover; border-radius: 8px; flex: 0 0 auto; }
+  .link-generator .tab-header { display: none; }
+  .queue-item .item-size { display: none; }
+}
+
+.mobile-page-title, .upload-hint-mobile { display: none; }
+@media (max-width: 768px) {
+  .mobile-page-title { display: block; font-size: 22px; font-weight: 700; color: #111827; margin-bottom: 10px; text-align: left; }
+  .desktop-title, .upload-hint-desktop { display: none !important; }
+  .upload-hint-mobile { display: block; }
+  .header-left { text-align: left; }
+}
+
+@media (max-width: 768px) {
+  .upload-page, .upload-card, .recent-strip { max-width: 100%; min-width: 0; }
+  .upload-page { padding: 0; }
+  .recent-row { max-width: 100%; }
+}
+</style>

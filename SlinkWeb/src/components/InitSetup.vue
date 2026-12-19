@@ -121,9 +121,9 @@
               v-model="formData.databaseConfig.dbname"
               type="text"
               class="w-full px-4 py-2.5 border border-neutral-300 rounded-lg focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none transition-colors text-sm"
-              placeholder="/app/data/data.db"
+              placeholder="data/data.db"
             />
-              <p class="text-xs text-neutral-500 mt-1.5">Docker 部署保持默认 <code>/app/data/data.db</code>（持久卷内）；裸机部署请填绝对路径，如 <code>/opt/slink/data/data.db</code>，不要用相对路径以免重建/换目录后丢库。</p>
+              <p class="text-xs text-neutral-500 mt-1.5">默认 <code>data/data.db</code>（程序目录下 data 文件夹，目录不存在会自动创建）；Docker 部署填 <code>/app/data/data.db</code>。</p>
           </div>
 
           <!-- 远程数据库 -->
@@ -342,7 +342,7 @@ const formData = ref({
   adminPassword: '',
   databaseConfig: {
     type: 'sqlite', host: 'localhost', port: 3306,
-    user: '', password: '', dbname: '/app/data/data.db', sslmode: 'disable', charset: 'utf8mb4'
+    user: '', password: '', dbname: 'data/data.db', sslmode: 'disable', charset: 'utf8mb4'
   },
   cacheType: 'memory',
   cachePath: 'cache',
@@ -389,8 +389,8 @@ const selectDbType = (type: string) => {
   const c = formData.value.databaseConfig
   c.type = type
   // SQLite 默认落持久卷路径；切到远程库时不要把文件路径当数据库名
-  if (type === 'sqlite' && (!c.dbname || c.dbname === 'slink')) c.dbname = '/app/data/data.db'
-  if (type !== 'sqlite' && c.dbname === '/app/data/data.db') c.dbname = 'slink'
+  if (type === 'sqlite' && (!c.dbname || c.dbname === 'slink')) c.dbname = 'data/data.db'
+  if (type !== 'sqlite' && c.dbname === 'data/data.db') c.dbname = 'slink'
   c.port = { mysql: 3306, postgres: 5432, sqlserver: 1433 }[type] || c.port
 }
 

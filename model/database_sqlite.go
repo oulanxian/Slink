@@ -2,6 +2,8 @@ package model
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/glebarez/sqlite"
@@ -74,6 +76,15 @@ func sqliteRenameColumnIfNeeded(db *gorm.DB, table, from, to string) error {
 // SQLite使用GORM AutoMigrate自动创建表结构
 func InitSQLite(config *DBConfig) (*gorm.DB, error) {
 	dsn := config.DBName
+	// 父目录不存在时自动创建（向导默认 /app/data/data.db 在裸机部署下目录不存在，
+	// SQLite 会报 unable to open database file: out of memory (14)）
+	if dsn != ":memory:" && !strings.HasPrefix(dsn, "file:") {
+		if dir := filepath.Dir(strings.SplitN(dsn, "?", 2)[0]); dir != "." && dir != "" {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, fmt.Errorf("创建SQLite数据库目录失败: %w", err)
+			}
+		}
+	}
 	// WAL + busy_timeout:提升并发读写下的表现（上传压测 c=30 的尾延迟主要来自单写锁）
 	if dsn != ":memory:" && !strings.Contains(dsn, "?") {
 		dsn += "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"

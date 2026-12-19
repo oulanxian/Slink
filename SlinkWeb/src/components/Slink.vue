@@ -1,7 +1,7 @@
 <template>
-  <div class="font-inter bg-neutral-100 text-neutral-800 min-h-screen flex flex-col relative">
+  <div class="font-inter bg-neutral-100 text-neutral-800 min-h-screen flex flex-col relative" :class="{ 'guest-home': !isLoggedIn }">
     <!-- 顶部导航栏 -->
-    <header class="bg-white shadow-sm sticky top-0 z-40">
+    <header class="home-header bg-white shadow-sm sticky top-0 z-40">
       <div class="container mx-auto px-4">
         <nav class="flex items-center justify-between h-12">
           <!-- Logo和品牌 -->
@@ -44,11 +44,42 @@
       </div>
     </header>
 
+
+    <!-- 移动端未登录落地页（<768px 显示，桌面端隐藏） -->
+    <section v-if="!isLoggedIn" class="mobile-landing">
+      <div class="ml-brand">
+        <img :src="logoImage" alt="Slink Logo" class="ml-brand-logo">
+        <span>{{ siteName }}</span>
+      </div>
+      <div class="ml-hero">
+        <h1 class="ml-title">你的照片，<br>安放在自己的云里</h1>
+        <p class="ml-desc">{{ siteDescription || '私人照片库与图床，上传、整理、分享，都在你自己的服务器上。' }}</p>
+        <p v-if="siteNotice" class="ml-notice"><i class="fa fa-bullhorn mr-1"></i>{{ siteNotice }}</p>
+      </div>
+      <div class="ml-wall" aria-hidden="true">
+        <img class="ml-tile t-big" src="/home/3.jpg" alt="" loading="lazy">
+        <img class="ml-tile" src="/home/1.jpg" alt="" loading="lazy">
+        <img class="ml-tile" src="/home/2.jpg" alt="" loading="lazy">
+        <img class="ml-tile" src="/home/6.jpg" alt="" loading="lazy">
+        <img class="ml-tile" src="/home/5.jpg" alt="" loading="lazy">
+      </div>
+      <div class="ml-actions">
+        <button class="ml-btn-primary" @click="openModal">登录</button>
+        <button v-if="isRegisterEnabled" class="ml-btn-secondary" @click="openModal(); activeTab = 'register'">注册账号</button>
+      </div>
+      <ul class="ml-features">
+        <li><i class="fa fa-picture-o"></i><div><strong>照片时间线</strong><span>按拍摄时间整理，回忆那年今日</span></div></li>
+        <li><i class="fa fa-cloud-upload"></i><div><strong>快速上传</strong><span>选图即传，一键复制分享链接</span></div></li>
+        <li><i class="fa fa-lock"></i><div><strong>私有部署</strong><span>数据在你自己的服务器上</span></div></li>
+      </ul>
+      <p class="ml-foot">Copyright © 2018 - present Slink<span v-if="icpNo"> · {{ icpNo }}</span></p>
+    </section>
+
     <!-- 主要内容区 -->
-    <main class="flex-grow container mx-auto px-4 py-6 pb-20">
+    <main class="home-main flex-grow container mx-auto px-4 py-6 pb-20">
       <div class="max-w-3xl mx-auto">
         <!-- 欢迎信息 -->
-        <div class="text-center mb-6">
+        <div class="home-hero text-center mb-6">
           <h1 class="text-[clamp(1.5rem,3vw,2rem)] font-bold text-neutral-800 mb-2">
             {{ siteName }}
           </h1>
@@ -61,7 +92,7 @@
         </div>
         
         <!-- 未登录提示 -->
-        <div v-if="!isLoggedIn" class="bg-primary/10 border border-primary/20 rounded-lg p-3 mb-6 text-center">
+        <div v-if="!isLoggedIn" class="guest-notice bg-primary/10 border border-primary/20 rounded-lg p-3 mb-6 text-center">
           <p class="text-neutral-700 text-sm">
             <i class="fa fa-info-circle mr-2 text-primary"></i>
             请登录后上传与管理图片
@@ -70,10 +101,10 @@
         </div>
         
         <!-- 上传区域 -->
-        <div class="bg-white rounded-xl shadow-sm p-4 md:p-6">
+        <div class="upload-card bg-white rounded-xl shadow-sm p-4 md:p-6">
           <div 
             ref="uploadArea"
-            class="border-2 border-dashed border-neutral-300 rounded-lg p-6 md:p-8 text-center transition-all duration-300 hover:border-primary"
+            class="upload-drop border-2 border-dashed border-neutral-300 rounded-lg p-6 md:p-8 text-center transition-all duration-300 hover:border-primary"
             :class="{ 'upload-area-active': isDragOver }"
             @dragenter.prevent="handleDragEnter"
             @dragover.prevent="handleDragOver"
@@ -109,7 +140,7 @@
           </div>
           
           <!-- 上传须知 -->
-          <div class="mt-4 md:mt-6 bg-neutral-50 rounded-lg p-3 md:p-4">
+          <div class="upload-notes mt-4 md:mt-6 bg-neutral-50 rounded-lg p-3 md:p-4">
             <h4 class="font-medium text-sm md:text-base mb-2 flex items-center">
               <i class="fa fa-exclamation-triangle mr-2 text-orange-500"></i>
               上传须知
@@ -133,7 +164,7 @@
         
         <!-- 功能介绍 -->
         <div class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div class="bg-white rounded-xl shadow-sm p-4 text-center card-hover">
+          <div class="feature-card bg-white rounded-xl shadow-sm p-4 text-center card-hover">
             <div class="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-3">
               <i class="fa fa-rocket text-primary text-lg"></i>
             </div>
@@ -143,7 +174,7 @@
             </p>
           </div>
           
-          <div class="bg-white rounded-xl shadow-sm p-4 text-center card-hover">
+          <div class="feature-card bg-white rounded-xl shadow-sm p-4 text-center card-hover">
             <div class="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-3">
               <i class="fa fa-lock text-primary text-lg"></i>
             </div>
@@ -153,7 +184,7 @@
             </p>
           </div>
           
-          <div class="bg-white rounded-xl shadow-sm p-4 text-center card-hover">
+          <div class="feature-card bg-white rounded-xl shadow-sm p-4 text-center card-hover">
             <div class="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-3">
               <i class="fa fa-share-alt text-primary text-lg"></i>
             </div>
@@ -165,7 +196,7 @@
         </div>
 
         <!-- 统计信息 -->
-        <div class="mt-8 bg-white rounded-xl shadow-sm p-4">
+        <div class="tips-card mt-8 bg-white rounded-xl shadow-sm p-4">
           <h3 class="text-base font-medium mb-4 text-center flex items-center justify-center">
             <i class="fa fa-bar-chart mr-2 text-primary"></i>
             使用提示
@@ -180,7 +211,7 @@
     </main>
 
     <!-- 页脚 -->
-    <footer class="bg-white border-t border-neutral-200 py-4 fixed bottom-0 left-0 right-0 z-30">
+    <footer class="home-footer bg-white border-t border-neutral-200 py-4 fixed bottom-0 left-0 right-0 z-30">
       <div class="container mx-auto px-4">
         <div class="flex flex-col md:flex-row justify-between items-center">
           <div class="mb-3 md:mb-0">
@@ -645,6 +676,137 @@ button:hover {
 button:hover .fa,
 a:hover .fa {
   transform: scale(1.1);
+}
+
+
+/* ===== 未登录首页质感层（仅 .guest-home，已登录不受影响） ===== */
+.guest-home {
+  background:
+    radial-gradient(56rem 30rem at 12% -6%, rgba(147, 197, 253, .20), transparent 62%),
+    radial-gradient(48rem 28rem at 92% 4%, rgba(253, 224, 196, .26), transparent 60%),
+    radial-gradient(52rem 34rem at 55% 108%, rgba(187, 230, 205, .18), transparent 62%),
+    #f7f8fa;
+  color: #1d2733;
+}
+.guest-home .home-header {
+  background: rgba(255, 255, 255, .78);
+  backdrop-filter: saturate(1.5) blur(14px);
+  -webkit-backdrop-filter: saturate(1.5) blur(14px);
+  box-shadow: none;
+  border-bottom: 1px solid rgba(29, 39, 51, .06);
+}
+.guest-home .home-header img { border-radius: .45rem; }
+.guest-home .home-main { padding-top: 3.25rem; }
+.guest-home .home-hero h1 {
+  font-size: clamp(2rem, 4.2vw, 2.75rem);
+  font-weight: 750; letter-spacing: .01em; color: #18222e; margin-bottom: .65rem;
+}
+.guest-home .home-hero p { font-size: .95rem; line-height: 1.75; color: #68707c; }
+.guest-home .guest-notice {
+  background: rgba(255, 255, 255, .72); border: 1px solid rgba(22, 93, 255, .14);
+  border-radius: 999px; padding: .55rem 1.1rem; width: fit-content; margin-left: auto; margin-right: auto;
+  box-shadow: 0 6px 18px rgba(29, 39, 51, .05);
+}
+.guest-home .upload-card,
+.guest-home .feature-card,
+.guest-home .tips-card {
+  border: 1px solid rgba(29, 39, 51, .055);
+  border-radius: 1.35rem;
+  box-shadow: 0 14px 36px rgba(29, 39, 51, .06), 0 2px 8px rgba(29, 39, 51, .04);
+}
+.guest-home .upload-card { padding: 1.6rem; }
+.guest-home .upload-drop {
+  border: 1.5px dashed rgba(22, 93, 255, .28);
+  border-radius: 1.05rem;
+  background: linear-gradient(180deg, rgba(238, 245, 255, .65), rgba(255, 255, 255, .35));
+  padding-top: 2.6rem; padding-bottom: 2.6rem;
+}
+.guest-home .upload-drop:hover { border-color: rgba(22, 93, 255, .55); background: linear-gradient(180deg, rgba(232, 242, 255, .9), rgba(255,255,255,.45)); }
+.guest-home .upload-drop h3 { font-weight: 650; color: #22303f; letter-spacing: .01em; }
+.guest-home .upload-notes { background: #f7f8fa; border-radius: .9rem; }
+.guest-home .feature-card { padding: 1.5rem 1.25rem; }
+.guest-home .feature-card h3 { font-weight: 650; color: #22303f; }
+.guest-home .feature-card p { line-height: 1.7; }
+.guest-home .home-footer {
+  background: rgba(255, 255, 255, .78);
+  backdrop-filter: saturate(1.5) blur(14px);
+  -webkit-backdrop-filter: saturate(1.5) blur(14px);
+  border-top: 1px solid rgba(29, 39, 51, .06);
+}
+
+/* ===== 移动端未登录落地页 ===== */
+.mobile-landing { display: none; }
+@media (max-width: 767px) {
+  .guest-home .home-header,
+  .guest-home .home-main,
+  .guest-home .home-footer { display: none; }
+  .guest-home .mobile-landing {
+    display: flex; flex-direction: column; flex: 1;
+    padding: calc(env(safe-area-inset-top, 0px) + 1.4rem) 1.35rem calc(env(safe-area-inset-bottom, 0px) + 1.1rem);
+    max-width: 28rem; width: 100%; margin: 0 auto; box-sizing: border-box;
+  }
+  .ml-brand { display: flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1rem; color: #22303f; }
+  .ml-brand-logo { height: 1.9rem; width: 1.9rem; border-radius: .55rem; object-fit: cover; box-shadow: 0 4px 12px rgba(29,39,51,.10); }
+  .ml-hero { margin-top: 1.8rem; }
+  .ml-title { font-size: 2.05rem; line-height: 1.28; font-weight: 780; letter-spacing: .01em; color: #16202c; margin: 0; }
+  .ml-desc { margin: .85rem 0 0; font-size: .95rem; line-height: 1.75; color: #68707c; max-width: 19rem; }
+  .ml-notice { margin-top: 1rem; display: inline-block; background: rgba(255,251,235,.9); border: 1px solid #f3dfae; color: #92600a; font-size: .8125rem; border-radius: 999px; padding: .45rem .85rem; }
+
+  /* 照片墙：纯 CSS 柔和风景占位，无外链图 */
+  .ml-wall {
+    margin-top: 1.9rem; display: grid; gap: .55rem;
+    grid-template-columns: 1.25fr 1fr 1fr;
+    grid-template-rows: 5.1rem 5.1rem;
+  }
+  .ml-tile { width: 100%; height: 100%; object-fit: cover; border-radius: 1rem; box-shadow: 0 8px 20px rgba(29,39,51,.12); }
+  .t-big { grid-row: span 2; }
+  .t-sea   { grid-row: span 2; background:
+    radial-gradient(1.5rem 1.5rem at 72% 22%, rgba(255,246,220,.95), rgba(255,246,220,0) 70%),
+    linear-gradient(180deg, #bcd9ef 0%, #e3f0f8 40%, #a9cadd 46%, #7fb0cb 100%); }
+  .t-dusk  { background:
+    radial-gradient(1.15rem 1.15rem at 30% 62%, rgba(255,236,205,.95), rgba(255,236,205,0) 72%),
+    linear-gradient(180deg, #d9d7ec 0%, #f2ddcf 58%, #c9b3c4 100%); }
+  .t-hill  { background:
+    radial-gradient(6rem 3.4rem at 15% 115%, #7fae8d 62%, transparent 63%),
+    radial-gradient(6rem 3.8rem at 95% 120%, #5f9377 62%, transparent 63%),
+    linear-gradient(180deg, #dcedf2, #eef4ec); }
+  .t-mist  { background:
+    linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(255,255,255,.55) 78%, rgba(255,255,255,0) 100%),
+    linear-gradient(165deg, #a9c4d6, #d7e5ec 70%); }
+  .t-field { background:
+    radial-gradient(1rem 1rem at 78% 26%, rgba(255,250,224,.95), rgba(255,250,224,0) 72%),
+    linear-gradient(180deg, #cfe4ef 0 42%, #bcd2ae 50%, #8fb483 100%); }
+  .t-night { background:
+    radial-gradient(.32rem .32rem at 26% 30%, rgba(255,255,255,.9), transparent 70%),
+    radial-gradient(.24rem .24rem at 62% 18%, rgba(255,255,255,.8), transparent 70%),
+    radial-gradient(.28rem .28rem at 82% 44%, rgba(255,255,255,.75), transparent 70%),
+    linear-gradient(180deg, #46586e, #71859c); }
+
+  .ml-actions { margin-top: 1.9rem; display: flex; flex-direction: column; gap: .7rem; }
+  .ml-btn-primary, .ml-btn-secondary {
+    width: 100%; min-height: 3.3rem; border-radius: 1rem; font-size: 1.05rem; font-weight: 650; cursor: pointer;
+    transition: transform .15s ease, background .15s ease;
+  }
+  .ml-btn-primary { background: #165dff; color: #fff; border: none; box-shadow: 0 12px 26px rgba(22,93,255,.28); }
+  .ml-btn-primary:active { background: #0f4ed6; transform: scale(.99); }
+  .ml-btn-secondary { background: rgba(255,255,255,.85); color: #22303f; border: 1px solid rgba(29,39,51,.09); }
+  .ml-btn-secondary:active { transform: scale(.99); }
+
+  .ml-features {
+    margin: 1.6rem 0 0; padding: .35rem 1.05rem; list-style: none;
+    background: rgba(255,255,255,.82); border: 1px solid rgba(29,39,51,.055);
+    border-radius: 1.25rem; box-shadow: 0 12px 30px rgba(29,39,51,.05);
+  }
+  .ml-features li { display: flex; align-items: center; gap: .95rem; padding: .85rem 0; }
+  .ml-features li + li { border-top: 1px solid rgba(29,39,51,.055); }
+  .ml-features i {
+    width: 2.55rem; height: 2.55rem; flex: none; border-radius: .8rem;
+    background: rgba(22,93,255,.08); color: #165dff;
+    display: flex; align-items: center; justify-content: center; font-size: 1.05rem;
+  }
+  .ml-features strong { display: block; font-size: .94rem; font-weight: 650; color: #22303f; }
+  .ml-features span { display: block; font-size: .81rem; color: #7a828e; margin-top: .15rem; }
+  .ml-foot { margin-top: auto; padding-top: 1.8rem; text-align: center; font-size: .72rem; color: #a7adb6; }
 }
 
 /* 响应式优化 */

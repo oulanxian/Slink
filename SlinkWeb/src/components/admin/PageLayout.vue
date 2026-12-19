@@ -91,9 +91,12 @@ defineProps<{
 
 /* 响应式设计 */
 @media (max-width: 768px) {
+  /* 移动端极简：不重复大标题/说明，标题由顶栏/底栏表达 */
+  .page-header { display: none; }
   .page-layout {
-    padding: 0 16px;
+    padding: 0;
   }
+  .page-content { min-height: auto; }
   
   .header-content {
     flex-direction: column;

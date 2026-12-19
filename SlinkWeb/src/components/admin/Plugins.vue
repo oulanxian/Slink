@@ -391,5 +391,16 @@ onMounted(loadPlugins)
     grid-template-columns: 1fr;
     gap: 14px;
   }
+  .plugin-card {
+    padding: 16px;
+  }
+  .plugin-actions {
+    flex-wrap: wrap;
+  }
+  .plugin-actions .btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 44px;
+  }
 }
 </style>
