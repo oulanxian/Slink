@@ -1,0 +1,19 @@
+{
+  "arch": "any",
+  "available": true,
+  "capabilities": [
+    "embed",
+    "embed_batch",
+    "search",
+    "similar",
+    "delete"
+  ],
+  "description": "Chinese-CLIP 向量语义搜索：中文搜图（搜“海边日落”直接出图）与以图搜图。首次启动自动下载约 191MB 模型与 Python 依赖。",
+  "entry": "run.sh",
+  "health_path": "/health",
+  "id": "semantic-search",
+  "memory_mb": 768,
+  "name": "向量语义搜索",
+  "size_mb": 360,
+  "version": "0.1.0"
+}

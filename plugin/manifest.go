@@ -173,9 +173,9 @@ func Catalog() []Manifest {
 		{
 			ID: "semantic-search", Name: "向量语义搜索",
 			Description: "CLIP 向量以图搜图与文本语义搜索（搜“海边日落”直接出图）",
-			Version:     "0.0.0", Capabilities: []string{"embed", "search"},
-			SizeMB: 120, MemoryMB: 512, Arch: "any", Entry: "semantic-search",
-			HealthPath: "/health", Available: soon,
+			Version:     "0.1.0", Capabilities: []string{"embed", "embed_batch", "search", "similar", "delete"},
+			SizeMB: 360, MemoryMB: 768, Arch: "any", Entry: "run.sh",
+			HealthPath: "/health", Available: boolPtr(true),
 		},
 		{
 			ID: "face-cluster", Name: "人脸聚类",

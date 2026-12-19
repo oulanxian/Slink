@@ -420,6 +420,8 @@ export interface PhotoItem {
   taken_at?: number | string
   width?: number
   height?: number
+  /** 语义搜索相关度（0~1），仅搜索/相似结果有 */
+  score?: number
 }
 export interface TimelineGroup {
   date: string
@@ -466,6 +468,15 @@ export const photoAPI = {
   /** 管理员：为存量图片回填 EXIF 元数据 */
   backfill: () =>
     http.post<ApiResponse<{ queued: number }>>('/api/admin/photos/backfill'),
+  /** 文本语义搜索（需 semantic-search 插件运行中，否则 503 semantic_search_unavailable） */
+  search: (q: string, limit = 60) =>
+    http.get<ApiResponse<{ images: PhotoItem[] }>>('/api/photos/search', { params: { q, limit } }),
+  /** 以图搜图（同上） */
+  similar: (id: number, limit = 60) =>
+    http.get<ApiResponse<{ images: PhotoItem[] }>>(`/api/photos/${id}/similar`, { params: { limit } }),
+  /** 管理员：为存量图片建立语义索引 */
+  embedBackfill: () =>
+    http.post<ApiResponse<{ queued: number }>>('/api/admin/photos/embed-backfill'),
 }
 
 // 插件（AI 等能力按需安装，核心保持小体积）
@@ -493,7 +504,7 @@ export const pluginAPI = {
   uninstall: (id: string) =>
     http.post<ApiResponse<any>>(`/api/admin/plugins/${encodeURIComponent(id)}/uninstall`),
   capabilities: () =>
-    http.get<ApiResponse<{ capabilities: Array<{ plugin_id: string; capability: string; available: boolean }> }>>(
+    http.get<ApiResponse<{ capabilities: Array<{ plugin_id: string; plugin_name?: string; capability: string; available?: boolean }> }>>(
       '/api/plugins/capabilities'
     ),
 }

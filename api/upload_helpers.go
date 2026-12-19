@@ -847,6 +847,7 @@ func deleteImageAndMaybeFile(image *model.Images) (bool, error) {
 	if err := model.DeleteImage(model.DB, image.ID); err != nil {
 		return false, err
 	}
+	notifySemanticDelete([]uint{image.ID})
 	remaining, err := model.CountImagesByPathAndStrategy(model.DB, image.StrategyID, image.Path)
 	if err != nil {
 		return false, fmt.Errorf("统计引用失败: %w", err)

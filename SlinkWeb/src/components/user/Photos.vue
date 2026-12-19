@@ -10,6 +10,22 @@
           <i class="fa fa-copy mr-1"></i>重复图清理
         </button>
       </div>
+      <form v-if="semanticAvailable" class="semantic-search" @submit.prevent="doSearch">
+        <i class="fa fa-search search-icon"></i>
+        <input
+          v-model="searchQuery"
+          type="search"
+          placeholder="搜照片：海边的日落"
+          :disabled="searching"
+        />
+        <button v-if="view === 'search'" type="button" class="search-clear" @click="clearSearch">
+          <i class="fa fa-times"></i>
+        </button>
+        <button type="submit" class="search-btn" :disabled="searching || !searchQuery.trim()">
+          <i v-if="searching" class="fa fa-spinner fa-spin"></i>
+          <span v-else>搜索</span>
+        </button>
+      </form>
       <div v-if="loading" class="loading-indicator">
         <i class="fa fa-spinner fa-spin"></i> 加载中...
       </div>
@@ -76,16 +92,18 @@
       <section v-for="group in groups" :key="group.date" class="date-group">
         <h3 class="date-title">{{ formatGroupDate(group.date) }}<span class="date-count">{{ group.images.length }} 张</span></h3>
         <div class="photo-grid">
-          <button
+          <div
             v-for="image in group.images"
             :key="image.id"
-            type="button"
             class="photo-cell"
             :title="image.origin_name || ''"
             @click="openPreview(timelineImages, image)"
           >
             <img :src="thumbSrc(image)" :alt="image.origin_name || ''" loading="lazy" @error="onThumbError($event, image)" />
-          </button>
+            <button v-if="semanticAvailable" type="button" class="similar-btn" title="找相似" @click.stop="findSimilar(image)">
+              <i class="fa fa-clone"></i>
+            </button>
+          </div>
         </div>
       </section>
 
@@ -94,6 +112,36 @@
           <i v-if="loadingMore" class="fa fa-spinner fa-spin mr-1"></i>
           {{ loadingMore ? '加载中...' : '加载更多' }}
         </button>
+      </div>
+    </template>
+
+    <!-- 语义搜索 / 相似图结果 -->
+    <template v-else-if="view === 'search'">
+      <div class="detail-header">
+        <button type="button" class="back-btn" @click="clearSearch">
+          <i class="fa fa-arrow-left mr-1"></i>返回照片
+        </button>
+        <h2 class="detail-title">{{ searchTitle }}<span class="date-count">{{ searchResults.length }} 张</span></h2>
+      </div>
+      <div v-if="!searching && searchResults.length === 0 && !errorText" class="empty-state">
+        <i class="fa fa-search empty-icon"></i>
+        <p>没有找到相关照片</p>
+        <p class="empty-hint">换个说法试试，或先在控制台为存量照片建立语义索引。</p>
+      </div>
+      <div class="photo-grid">
+        <div
+          v-for="image in searchResults"
+          :key="image.id"
+          class="photo-cell"
+          :title="image.origin_name || ''"
+          @click="openPreview(searchResults, image)"
+        >
+          <img :src="thumbSrc(image)" :alt="image.origin_name || ''" loading="lazy" @error="onThumbError($event, image)" />
+          <span v-if="image.score != null" class="score-badge">{{ formatScore(image.score) }}</span>
+          <button type="button" class="similar-btn" title="找相似" @click.stop="findSimilar(image)">
+            <i class="fa fa-clone"></i>
+          </button>
+        </div>
       </div>
     </template>
 
@@ -109,16 +157,18 @@
         <p>这个相册里暂无照片</p>
       </div>
       <div class="photo-grid">
-        <button
+        <div
           v-for="image in detailImages"
           :key="image.id"
-          type="button"
           class="photo-cell"
           :title="image.origin_name || ''"
           @click="openPreview(detailImages, image)"
         >
           <img :src="thumbSrc(image)" :alt="image.origin_name || ''" loading="lazy" @error="onThumbError($event, image)" />
-        </button>
+          <button v-if="semanticAvailable" type="button" class="similar-btn" title="找相似" @click.stop="findSimilar(image)">
+            <i class="fa fa-clone"></i>
+          </button>
+        </div>
       </div>
       <div v-if="detailHasMore" class="load-more">
         <button type="button" class="load-more-btn" :disabled="loadingMore" @click="loadMoreAlbum">
@@ -180,7 +230,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { photoAPI, imageAPI, type PhotoItem, type TimelineGroup, type PhotoMemory, type SmartAlbum, type DuplicateGroup } from '../../api'
+import { photoAPI, pluginAPI, imageAPI, type PhotoItem, type TimelineGroup, type PhotoMemory, type SmartAlbum, type DuplicateGroup } from '../../api'
 import PageLayout from '../admin/PageLayout.vue'
 import ImagePreviewModal from '../common/ImagePreviewModal.vue'
 import { useMessage } from '../../composables/useMessage'
@@ -188,7 +238,7 @@ import { errorMessage } from '../../utils/request'
 
 const { toast, confirm } = useMessage()
 
-type View = 'timeline' | 'album' | 'duplicates'
+type View = 'timeline' | 'album' | 'duplicates' | 'search'
 const view = ref<View>('timeline')
 const loading = ref(false)
 const loadingMore = ref(false)
@@ -458,7 +508,8 @@ function stepPreview(delta: number) {
 }
 
 function reload() {
-  if (view.value === 'duplicates') showDuplicates()
+  if (view.value === 'search') clearSearch()
+  else if (view.value === 'duplicates') showDuplicates()
   else if (view.value === 'album' && detailAlbumKey.value) {
     openAlbum({ key: detailAlbumKey.value, name: detailTitle.value })
   } else {
@@ -467,7 +518,90 @@ function reload() {
   }
 }
 
-onMounted(loadTimeline)
+// ---- 语义搜索（插件可用才显示入口）----
+const semanticAvailable = ref(false)
+const searchQuery = ref('')
+const searching = ref(false)
+const searchResults = ref<PhotoItem[]>([])
+const searchTitle = ref('')
+
+async function checkSemanticCapability() {
+  try {
+    const res = await pluginAPI.capabilities()
+    const caps = res.data?.data?.capabilities
+    semanticAvailable.value =
+      Array.isArray(caps) &&
+      caps.some((c: any) => c?.plugin_id === 'semantic-search' && c?.capability === 'search')
+  } catch {
+    semanticAvailable.value = false
+  }
+}
+
+const formatScore = (score: number) => `${Math.round(score * 100)}%`
+
+async function doSearch() {
+  const q = searchQuery.value.trim()
+  if (!q || searching.value) return
+  searching.value = true
+  errorText.value = ''
+  try {
+    const res = await photoAPI.search(q, 60)
+    if (res.data?.status) {
+      searchResults.value = normalizeImages(res.data.data?.images)
+      searchTitle.value = `“${q}”的搜索结果`
+      view.value = 'search'
+    } else {
+      toast.error(res.data?.message || '搜索失败')
+    }
+  } catch (e: any) {
+    if (e?.response?.data?.code === 'semantic_search_unavailable') {
+      semanticAvailable.value = false
+      toast.error('语义搜索插件未运行')
+    } else {
+      toast.error(errorMessage(e, '搜索失败'))
+    }
+  } finally {
+    searching.value = false
+  }
+}
+
+async function findSimilar(image: PhotoItem) {
+  if (searching.value) return
+  searching.value = true
+  errorText.value = ''
+  try {
+    const res = await photoAPI.similar(image.id, 60)
+    if (res.data?.status) {
+      searchResults.value = normalizeImages(res.data.data?.images)
+      searchTitle.value = '相似照片'
+      searchQuery.value = ''
+      view.value = 'search'
+    } else {
+      toast.error(res.data?.message || '查找相似照片失败')
+    }
+  } catch (e: any) {
+    if (e?.response?.data?.code === 'semantic_search_unavailable') {
+      semanticAvailable.value = false
+      toast.error('语义搜索插件未运行')
+    } else {
+      toast.error(errorMessage(e, '查找相似照片失败'))
+    }
+  } finally {
+    searching.value = false
+  }
+}
+
+function clearSearch() {
+  searchQuery.value = ''
+  searchResults.value = []
+  errorText.value = ''
+  view.value = 'timeline'
+}
+
+onMounted(() => {
+  loadTimeline()
+  checkSemanticCapability()
+})
 </script>
 
 <style scoped>
@@ -500,6 +634,84 @@ onMounted(loadTimeline)
   background: #eff6ff;
   color: #3b82f6;
   font-weight: 500;
+}
+.semantic-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 4px 4px 4px 12px;
+  flex: 1;
+  max-width: 420px;
+}
+.semantic-search .search-icon {
+  color: #9ca3af;
+  font-size: 14px;
+}
+.semantic-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  color: #374151;
+  background: transparent;
+}
+.search-clear {
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.search-btn {
+  border: none;
+  background: #3b82f6;
+  color: #fff;
+  border-radius: 6px;
+  padding: 7px 16px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.search-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.score-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.similar-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  border: none;
+  background: rgba(255, 255, 255, 0.9);
+  color: #4b5563;
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.photo-cell:hover .similar-btn {
+  opacity: 1;
+}
+@media (hover: none) {
+  .similar-btn {
+    opacity: 0.85;
+  }
 }
 .loading-indicator {
   display: flex;
