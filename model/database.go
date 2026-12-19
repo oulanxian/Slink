@@ -3,12 +3,16 @@ package model
 import (
 	"embed"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
+	"regexp"
+	"strings"
 
+	sqliteDriver "github.com/glebarez/sqlite"
 	mysqlDriver "gorm.io/driver/mysql"
 	postgresDriver "gorm.io/driver/postgres"
 	sqlserverDriver "gorm.io/driver/sqlserver"
-	sqliteDriver "github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -79,23 +83,123 @@ func GetDBConfigFromEnv() *DBConfig {
 	return config
 }
 
+var dbIdentifierRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$`)
+
+// ValidateDBIdentifier 校验数据库名标识符（建库语句拼接前必须通过，防注入）
+func ValidateDBIdentifier(name string) error {
+	if !dbIdentifierRe.MatchString(name) {
+		return fmt.Errorf("数据库名不合法（仅允许字母/数字/下划线/连字符，1-64 字符）: %q", name)
+	}
+	return nil
+}
+
+var allowedCharsets = map[string]bool{
+	"utf8mb4": true, "utf8": true, "utf8mb3": true, "latin1": true,
+	"ascii": true, "binary": true, "gbk": true, "gb2312": true,
+}
+
+// ValidateCharset MySQL 字符集白名单
+func ValidateCharset(charset string) error {
+	if charset == "" {
+		return nil
+	}
+	if !allowedCharsets[strings.ToLower(charset)] {
+		return fmt.Errorf("不支持的字符集: %q", charset)
+	}
+	return nil
+}
+
+var allowedSSLModes = map[string]bool{
+	"disable": true, "require": true, "verify-ca": true,
+	"verify-full": true, "prefer": true, "allow": true,
+}
+
+// validateDBConfig 连接前统一校验，防 DSN/建库语句注入
+func validateDBConfig(config *DBConfig) error {
+	if config == nil {
+		return fmt.Errorf("数据库配置为空")
+	}
+	t := strings.ToLower(strings.TrimSpace(config.Type))
+	switch t {
+	case "", "sqlite", "sqlite3":
+		return nil
+	case "mysql", "postgres", "postgresql", "sqlserver", "mssql":
+	default:
+		return fmt.Errorf("不支持的数据库类型: %q", config.Type)
+	}
+	if err := ValidateDBIdentifier(config.DBName); err != nil {
+		return err
+	}
+	if err := ValidateCharset(config.Charset); err != nil {
+		return err
+	}
+	if config.SSLMode != "" && !allowedSSLModes[strings.ToLower(config.SSLMode)] {
+		return fmt.Errorf("不支持的 sslmode: %q", config.SSLMode)
+	}
+	if config.Port < 0 || config.Port > 65535 {
+		return fmt.Errorf("数据库端口不合法: %d", config.Port)
+	}
+	if h := strings.TrimSpace(config.Host); h != "" {
+		if strings.ContainsAny(h, " \t\r\n/@?#") {
+			return fmt.Errorf("数据库主机不合法: %q", config.Host)
+		}
+		_ = net.ParseIP(h) // IP 或主机名均可，仅做字符集拦截
+	}
+	if strings.ContainsAny(config.User, " \t\r\n@:/?#") {
+		return fmt.Errorf("数据库用户名包含非法字符")
+	}
+	return nil
+}
+
+// pgDSN 构造 PostgreSQL DSN（值单引号包裹并转义，防注入）
+func pgDSN(config *DBConfig, dbName string) string {
+	q := func(v string) string {
+		v = strings.ReplaceAll(v, "\\", "\\\\")
+		v = strings.ReplaceAll(v, "'", "\\'")
+		return "'" + v + "'"
+	}
+	ssl := config.SSLMode
+	if ssl == "" {
+		ssl = "disable"
+	}
+	return fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s connect_timeout=5",
+		q(config.Host), config.Port, q(config.User), q(config.Password), q(dbName), q(ssl))
+}
+
+// sqlServerDSN 构造 SQL Server DSN（URL 编码凭据，防注入）
+func sqlServerDSN(config *DBConfig, dbName string) string {
+	u := &url.URL{
+		Scheme: "sqlserver",
+		User:   url.UserPassword(config.User, config.Password),
+		Host:   net.JoinHostPort(config.Host, fmt.Sprintf("%d", config.Port)),
+	}
+	q := url.Values{}
+	q.Set("database", dbName)
+	q.Set("connection timeout", "5")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 // InitDBWithConfig 使用配置初始化数据库
 // 根据配置类型连接相应的数据库并执行初始化SQL
 func InitDBWithConfig(config *DBConfig) error {
+	if err := validateDBConfig(config); err != nil {
+		return err
+	}
 	var db *gorm.DB
 	var err error
 
-	switch config.Type {
+	switch strings.ToLower(strings.TrimSpace(config.Type)) {
 	case "mysql":
 		db, err = InitMySQL(config)
 	case "postgres", "postgresql":
 		db, err = InitPostgreSQL(config)
 	case "sqlserver", "mssql":
 		db, err = InitSQLServer(config)
-	case "sqlite":
-		fallthrough
-	default:
+	case "", "sqlite", "sqlite3":
 		db, err = InitSQLite(config)
+	default:
+		return fmt.Errorf("不支持的数据库类型: %q", config.Type)
 	}
 
 	if err != nil {
@@ -187,25 +291,24 @@ func CloseDB() error {
 // 不创建数据库、不执行迁移、不修改全局 DB（供初始化向导的"测试连接"使用，
 // 避免测试动作污染正在运行的系统或目标库）。
 func TestDBConnection(config *DBConfig) error {
+	if err := validateDBConfig(config); err != nil {
+		return err
+	}
 	var db *gorm.DB
 	var err error
 
-	switch config.Type {
+	switch strings.ToLower(strings.TrimSpace(config.Type)) {
 	case "mysql":
 		dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/?charset=%s&parseTime=True&loc=Local&timeout=5s",
 			config.User, config.Password, config.Host, config.Port, config.Charset)
 		db, err = gorm.Open(mysqlDriver.Open(dsn), &gorm.Config{})
 	case "postgres", "postgresql":
-		dsn := fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=postgres sslmode=%s connect_timeout=5",
-			config.Host, config.Port, config.User, config.Password, config.SSLMode)
+		dsn := pgDSN(config, "postgres")
 		db, err = gorm.Open(postgresDriver.Open(dsn), &gorm.Config{})
 	case "sqlserver", "mssql":
-		dsn := fmt.Sprintf("sqlserver://%s:%s@%s:%d?database=master&connection+timeout=5",
-			config.User, config.Password, config.Host, config.Port)
+		dsn := sqlServerDSN(config, "master")
 		db, err = gorm.Open(sqlserverDriver.Open(dsn), &gorm.Config{})
-	case "sqlite":
-		fallthrough
-	default:
+	case "", "sqlite", "sqlite3":
 		// SQLite 无需网络连接，仅校验能否打开（目录可写性由正式初始化保证）
 		db, err = gorm.Open(sqliteDriver.Open(config.DBName), &gorm.Config{})
 	}

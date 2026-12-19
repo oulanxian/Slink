@@ -41,6 +41,18 @@
             <span>我的图片</span>
           </router-link>
         </li>
+        <li class="nav-item" :class="{ active: $route.name === 'admin-tokens' }">
+          <router-link to="/admin/tokens" class="flex items-center">
+            <i class="fa fa-key mr-3"></i>
+            <span>访问令牌</span>
+          </router-link>
+        </li>
+        <li class="nav-item" :class="{ active: $route.name === 'admin-shares' }">
+          <router-link to="/admin/shares" class="flex items-center">
+            <i class="fa fa-share-alt mr-3"></i>
+            <span>我的分享</span>
+          </router-link>
+        </li>
         <li class="nav-item" :class="{ active: $route.name === 'admin-basic-settings' }">
           <router-link to="/admin/basic-settings" class="flex items-center">
             <i class="fa fa-cog mr-3"></i>
@@ -128,12 +140,12 @@
         </div>
         <div class="header-user">
           <span v-if="!isMobile" class="user-info">
-            <i class="fa fa-server mr-1"></i>
-            WebDav分区
+            <i class="fa fa-user mr-1"></i>
+            {{ userStore.userName || userStore.userAccount }}
           </span>
           <span class="user-role">
-            <i class="fa fa-user-shield mr-1"></i>
-            个人图床
+            <i class="fa fa-shield mr-1"></i>
+            {{ userStore.isAdmin ? '管理员' : '用户' }}
           </span>
           <button @click="handleLogout" class="logout-btn">
             <i class="fa fa-sign-out mr-1"></i>
@@ -198,11 +210,13 @@ async function loadSidebarUsage() {
     totalStorage.value = capBytes > 0 ? formatBytes(capBytes) : '无限制'
 
     // 解析已用存储
-    if (dashRes?.data?.status === 'success' && dashRes.data.data?.dashboard) {
+    if (dashRes?.data?.status && dashRes.data.data?.dashboard) {
       const mb = Number(dashRes.data.data.dashboard.used_size_mb) || 0
       usedStorage.value = formatMB(mb)
-      const capMb = capBytes > 0 ? capBytes / (1024 * 1024) : 5 * 1024
-      storageUsage.value = Math.min(100, Math.round((mb / capMb) * 100))
+      // 无限制（capacity<=0）时进度条不按假分母计算，保持 0 并显示「无限制」
+      storageUsage.value = capBytes > 0
+        ? Math.min(100, Math.round((mb / (capBytes / (1024 * 1024))) * 100))
+        : 0
     }
   } catch {
     // 静默失败
@@ -221,6 +235,10 @@ const pageTitle = computed(() => {
       return '仪表盘'
     case 'admin-images':
       return '我的图片'
+    case 'admin-tokens':
+      return '访问令牌'
+    case 'admin-shares':
+      return '我的分享'
     case 'admin-basic-settings':
       return '偏好设置'
     case 'admin-api-reference':
@@ -254,12 +272,7 @@ const pageTitle = computed(() => {
 
 // 退出登录处理
 const handleLogout = () => {
-  // 清除用户信息
-  localStorage.removeItem('userToken')
-  localStorage.removeItem('userInfo')
-  localStorage.removeItem('token')
-
-  // 跳转到首页
+  userStore.logout()
   window.location.href = '/'
 }
 
@@ -274,13 +287,7 @@ const closeMobileMenu = () => {
 
 // 生命周期
 onMounted(() => {
-  // 确保Font Awesome已加载
-  if (!document.querySelector('link[href*="font-awesome"]')) {
-    const link = document.createElement('link')
-    link.href = 'https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css'
-    link.rel = 'stylesheet'
-    document.head.appendChild(link)
-  }
+  // Font Awesome 已在 main.ts 本地打包引入
 
   // 初始化移动端状态
   updateMobileStatus()

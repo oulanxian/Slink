@@ -1,0 +1,58 @@
+# Slink nginx 反代示例
+# 前提：Slink 只监听 127.0.0.1:8080（compose 默认即如此；裸机 systemd 见
+# deploy/slink.service 的 SLINK_ADDR）。把 img.example.com 换成你的域名，
+# /opt/slink 换成实际部署目录，证书路径换成你的。
+# Docker 部署时 static 在宿主机 ./docker-data/static，alias 路径相应改。
+
+server {
+    listen 80;
+    server_name img.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name img.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/img.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/img.example.com/privkey.pem;
+
+    # 上传大小上限：不小于后台上传策略的单文件上限（默认约 15MB），留余量
+    client_max_body_size 32m;
+
+    # lsky-pro 旧外链兼容：/i/2024/01/01/xxx.jpg -> static/2024/01/01/xxx.jpg
+    # （导入工具把旧文件按原相对路径拷进了 static/，见 tools/lsky-import/）
+    location /i/ {
+        alias /opt/slink/static/;
+        expires 7d;
+        add_header Cache-Control "public, immutable";
+        add_header X-Content-Type-Options nosniff;
+        access_log off;
+    }
+
+    # lsky 缩略图旧链：备份里有 thumbnails 目录时拷到 static 同级再取消注释
+    # location /thumbnails/ {
+    #     alias /opt/slink/thumbnails/;
+    #     expires 7d;
+    #     add_header X-Content-Type-Options nosniff;
+    #     access_log off;
+    # }
+
+    # 初始化完成后封掉初始化接口（双保险；后端初始化后也会关闭这些接口）。
+    # 首次部署完成向导前先保持注释状态，向导做完取消注释并 reload。
+    # location /api/init/ {
+    #     return 403;
+    # }
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 大图上传/URL 拉取给足时间
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+}

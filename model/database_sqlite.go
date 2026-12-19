@@ -82,6 +82,11 @@ func InitSQLite(config *DBConfig) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("连接SQLite数据库失败: %w", err)
 	}
+	// SQLite 单写者：限制连接池为 1，避免并发写 database is locked
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+		sqlDB.SetMaxIdleConns(1)
+	}
 
 	if err := preMigrateSqliteColumnRenames(db); err != nil {
 		return nil, fmt.Errorf("预迁移表结构(列重命名)失败: %w", err)

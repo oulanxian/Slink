@@ -16,16 +16,20 @@ type User struct {
 	GroupID uint   `gorm:"not null;default:1;comment:用户组ID"`
 	Name    string `gorm:"not null;default:'集帅';comment:用户名称"`
 	// Email 列名历史原因保留；存的是登录账号（任意非空字符串），不再要求邮箱格式
-	Email        string    `gorm:"uniqueIndex:idx_email;size:191;not null;comment:登录账号"`
-	Password     string    `gorm:"not null;comment:加密后的密码"`
-	IsAdmin      uint      `gorm:"not null;default:0;comment:是否管理员 0-否 1-是"`
-	Capacity     uint      `gorm:"not null;default:0;comment:存储容量限制(字节)"`
-	Configs      string    `gorm:"type:text;not null;comment:用户配置(JSON格式)"`
-	ImageNums    uint      `gorm:"not null;default:0;comment:图片数量"`
-	PolicyGroupID uint      `gorm:"not null;default:0;comment:上传策略组ID"`
-	RegisteredIP  string    `gorm:"not null;default:'';comment:注册IP地址"`
-	CreatedAt     time.Time `gorm:"autoCreateTime;comment:创建时间"`
-	UpdatedAt    time.Time `gorm:"autoUpdateTime;comment:更新时间"`
+	Email         string `gorm:"uniqueIndex:idx_email;size:191;not null;comment:登录账号"`
+	Password      string `gorm:"not null;comment:加密后的密码"`
+	IsAdmin       uint   `gorm:"not null;default:0;comment:是否管理员 0-否 1-是"`
+	Capacity      uint   `gorm:"not null;default:0;comment:存储容量限制(字节)"`
+	Configs       string `gorm:"type:text;not null;comment:用户配置(JSON格式)"`
+	ImageNums     uint   `gorm:"not null;default:0;comment:图片数量"`
+	PolicyGroupID uint   `gorm:"not null;default:0;comment:上传策略组ID"`
+	RegisteredIP  string `gorm:"not null;default:'';comment:注册IP地址"`
+	// TokenVersion JWT 吊销版本号：签发时写入 claims，中间件比对；
+	// 密码变更时自动 +1（见 UpdateUser），此前签发的 token 立即失效。
+	TokenVersion      uint       `gorm:"not null;default:0;comment:JWT版本号(改密吊销)"`
+	PasswordChangedAt *time.Time `gorm:"comment:最近一次改密时间"`
+	CreatedAt         time.Time  `gorm:"autoCreateTime;comment:创建时间"`
+	UpdatedAt         time.Time  `gorm:"autoUpdateTime;comment:更新时间"`
 }
 
 // CreateUser 创建用户
@@ -72,8 +76,23 @@ func GetAllUsers(db *gorm.DB) ([]User, error) {
 	return users, err
 }
 
-// UpdateUser 更新用户
+// UpdateUser 更新用户。
+// 若密码哈希发生变化（无论走管理员改密还是用户自助改密路径），
+// 自动递增 TokenVersion 吊销此前签发的全部 JWT；
+// 同时防止调用方用过期结构体 Save 把版本号回滚。
 func UpdateUser(db *gorm.DB, user *User) error {
+	if user.ID != 0 {
+		var existing User
+		if err := db.Select("password", "token_version").First(&existing, user.ID).Error; err == nil {
+			if user.Password != "" && user.Password != existing.Password {
+				user.TokenVersion = existing.TokenVersion + 1
+				now := time.Now()
+				user.PasswordChangedAt = &now
+			} else if user.TokenVersion < existing.TokenVersion {
+				user.TokenVersion = existing.TokenVersion
+			}
+		}
+	}
 	return db.Save(user).Error
 }
 

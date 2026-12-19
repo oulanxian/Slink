@@ -634,24 +634,19 @@ onMounted(async () => {
 const loadStrategyData = async () => {
   try {
     const response = await systemAPI.getStorageStrategyDetail(Number(route.params.id))
-    console.log('API响应:', response)
     if (response.data && response.data.status) {
       const strategy = response.data.data
-      console.log('加载的策略数据:', strategy)
 
       // 获取configs配置
       let configs: any = {}
       if (typeof strategy.configs === 'string') {
         try {
           configs = JSON.parse(strategy.configs)
-          console.log('解析的配置:', configs)
         } catch (e) {
-          console.error('解析configs失败:', e)
           configs = {}
         }
       } else {
         configs = strategy.configs || {}
-        console.log('配置对象:', configs)
       }
 
       // 映射数据到表单
@@ -674,7 +669,9 @@ const loadStrategyData = async () => {
       }
       formData.storageType = keyToTypeMap[strategy.key] || strategy.key
       formData.accessUrl = configs.url || ''
-      formData.urlQueries = typeof configs.queries === 'string' ? configs.queries : ''
+      formData.urlQueries = configs.queries && typeof configs.queries === 'object'
+        ? Object.entries(configs.queries).map(([k, v]) => `${k}=${v}`).join('&')
+        : (typeof configs.queries === 'string' ? configs.queries : '')
       formData.customPath =
         configs.root || (formData.storageType === 'local' ? '/static' : '/')
       formData.localDiskPath = (configs.base_path as string) || 'static'
@@ -730,13 +727,10 @@ const loadStrategyData = async () => {
         formData.upyunPath = configs.path || ''
       }
 
-      console.log('表单数据已更新:', formData)
     } else {
-      console.error('API返回失败:', response.data?.message)
       toast.error(`加载策略失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('加载策略数据失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`加载策略失败: ${errorMsg}`)
   }
@@ -805,7 +799,6 @@ const handleAccessUrlChange = () => {
     const extractedRoot = extractRootFromUrl(formData.accessUrl)
     if (extractedRoot !== '/') {
       formData.customPath = extractedRoot
-      console.log('从URL提取的root路径:', extractedRoot)
     }
   }
 }
@@ -847,6 +840,20 @@ const handleStorageTypeChange = () => {
   }
 }
 
+// URL Queries 文本（k=v&k2=v2）-> 后端 map 结构
+const parseQueries = (text: string): Record<string, string> | null => {
+  const t = (text || '').trim().replace(/^[?&]/, '')
+  if (!t) return null
+  const out: Record<string, string> = {}
+  for (const pair of t.split('&')) {
+    if (!pair) continue
+    const i = pair.indexOf('=')
+    if (i < 0) out[decodeURIComponent(pair)] = ''
+    else out[decodeURIComponent(pair.slice(0, i))] = decodeURIComponent(pair.slice(i + 1))
+  }
+  return Object.keys(out).length ? out : null
+}
+
 // 表单提交
 const handleSubmit = async () => {
   validateField('name')
@@ -865,7 +872,8 @@ const handleSubmit = async () => {
     const configs: any = {
       url: formData.accessUrl,
       root: formData.customPath || '/',
-      queries: formData.urlQueries || null,
+      // 后端 queries 是 map[string]string，把 k=v&k2=v2 文本解析成对象
+      queries: parseQueries(formData.urlQueries),
       auth_type: '1'
     }
 
@@ -947,7 +955,6 @@ const handleSubmit = async () => {
     configs
   }
 
-    console.log('提交数据:', requestData)
 
     let response
     if (isEditing.value && formData.id) {
@@ -956,7 +963,6 @@ const handleSubmit = async () => {
       response = await systemAPI.createStorageStrategy(requestData)
     }
 
-    console.log('API响应:', response)
 
     if (response.data && response.data.status) {
       toast.success(isEditing.value ? '更新成功！' : '创建成功！')
@@ -966,7 +972,6 @@ const handleSubmit = async () => {
       toast.error(`操作失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('保存失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`保存失败: ${errorMsg}`)
   } finally {

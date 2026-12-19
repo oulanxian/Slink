@@ -3,8 +3,8 @@ package model
 import (
 	"Slink/cache"
 	"strconv"
-	"sync"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -77,8 +77,10 @@ func DeleteConfigByKey(db *gorm.DB, key string) error {
 }
 
 // 配置读取缓存（两级）：
-//   L1 进程内 sync.Map(5s TTL)——热路径零网络开销;
-//   L2 全局 cache.GlobalCache——配置 Redis 时数据落 Redis,多实例共享。
+//
+//	L1 进程内 sync.Map(5s TTL)——热路径零网络开销;
+//	L2 全局 cache.GlobalCache——配置 Redis 时数据落 Redis,多实例共享。
+//
 // 图片访问等热路径每请求会读多次配置（如防盗链开关）,
 // 直连 Postgres/MySQL 时每次往返都要毫秒级,缓存可消除。
 const (
@@ -195,11 +197,11 @@ var defaultConfigs = []Config{
 	{ConfigKey: "enable_antihotlink", Value: "false", Description: "是否启用防盗链"},
 	{ConfigKey: "antihotlink_domains", Value: "", Description: "防盗链允许的域名列表（逗号分隔）"},
 	{ConfigKey: "antihotlink_allow_empty", Value: "true", Description: "是否允许空Referer"},
-	{ConfigKey: "user_initial_capacity", Value: "5120000.00", Description: "新注册用户默认存储空间(字节,0表示无限制)"},
+	{ConfigKey: "user_initial_capacity", Value: "5368709120", Description: "新注册用户默认存储空间(字节,0表示无限制,默认5GiB)"},
 }
 
 // GetDefaultUserCapacityBytes 读取"新注册用户默认存储空间"配置(单位:字节)
-// 配置缺失或无法解析时返回 0(无限制);配置值兼容 "5120000.00" 这类小数字符串
+// 配置缺失或无法解析时返回 0(无限制);配置值兼容历史小数字符串(如 "5120000.00")
 func GetDefaultUserCapacityBytes(db *gorm.DB) uint64 {
 	val, err := GetConfigValue(db, "user_initial_capacity")
 	if err != nil {
@@ -224,4 +226,36 @@ func InitDefaultConfigs(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// PublicConfigKeys 是允许未登录访问的配置键白名单（/api/base_config）。
+// 前端 stores/user.ts 实际只用这几个开关；mail(SMTP 密码)、
+// antihotlink_domains 等敏感/内部配置绝不能出现在公开接口里。
+var PublicConfigKeys = map[string]bool{
+	"enable_register":    true,
+	"enable_gallery":     true,
+	"enable_api":         true,
+	"guest_upload":       true,
+	"email_verify":       true,
+	"default_storage_gb": true,
+}
+
+// FilterPublicConfigs 从全部配置中筛出公开白名单内的项。
+func FilterPublicConfigs(configs []Config) []Config {
+	out := make([]Config, 0, len(PublicConfigKeys))
+	for _, cfg := range configs {
+		if PublicConfigKeys[cfg.ConfigKey] {
+			out = append(out, cfg)
+		}
+	}
+	return out
+}
+
+// GetPublicConfigs 读取公开配置（白名单过滤后）。
+func GetPublicConfigs(db *gorm.DB) ([]Config, error) {
+	configs, err := GetAllConfigs(db)
+	if err != nil {
+		return nil, err
+	}
+	return FilterPublicConfigs(configs), nil
 }

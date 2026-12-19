@@ -1,12 +1,24 @@
 # 运行时状态与本地数据
 data.db
+data.db-wal
+data.db-shm
 config/
 static/
+data/
 cache/*.local
+docker-data/
+
+# 密钥与环境（.env.example 是模板，.env 本身绝不入库）
+.env
+.env.local
 
 # 编译产物
 slink
 slink.exe
+
+# 前端依赖与构建产物
+SlinkWeb/node_modules/
+SlinkWeb/dist/
 
 # IDE
 .idea/
@@ -15,4 +27,3 @@ slink.exe
 # 日志
 *.log
 applog/*.log
-docker-data/

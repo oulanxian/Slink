@@ -3,8 +3,10 @@ package main
 import (
 	"Slink/applog"
 	"Slink/cache"
+	"Slink/middleware"
 	"Slink/model"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -18,15 +20,18 @@ import (
 func main() {
 	applog.Init()
 
+	// JWT 密钥 fail-closed：未设置或过短直接拒绝启动，
+	// 避免用可预测密钥伪造管理员 token。
+	if err := middleware.ValidateJWTSecret(); err != nil {
+		applog.Logger.Error("拒绝启动", "error", err)
+		os.Exit(1)
+	}
+
 	// 初始化数据库连接
 	initializeDatabase()
 
 	// 初始化缓存
 	initializeCache()
-
-	if strings.TrimSpace(os.Getenv("SLINK_JWT_SECRET")) == "" {
-		applog.Logger.Warn("未设置环境变量 SLINK_JWT_SECRET，正使用内置开发密钥；生产或 Docker 部署请务必设置长随机串")
-	}
 
 	// 创建Gin引擎并配置路由（favicon/CORS/InitGuard 在 SetupRouter 内、路由注册前挂载）
 	r := SetupRouter()
@@ -69,15 +74,30 @@ func initializeDatabase() {
 	}
 }
 
-// configureCORSMiddleware 配置CORS中间件
-// 允许跨域请求，支持各种HTTP方法和头部
+// configureCORSMiddleware 配置 CORS。
+// 默认不启用跨域（前端同源部署不需要）；确需跨域时用
+// SLINK_CORS_ORIGINS=https://a.example,https://b.example 显式配置白名单。
+// 不再默认 AllowOrigins: *。
 func configureCORSMiddleware(r *gin.Engine) {
+	raw := strings.TrimSpace(os.Getenv("SLINK_CORS_ORIGINS"))
+	if raw == "" {
+		return
+	}
+	var origins []string
+	for _, o := range strings.Split(raw, ",") {
+		if o = strings.TrimSpace(o); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	if len(origins) == 0 {
+		return
+	}
 	config := cors.Config{
-		AllowOrigins:     []string{"*"},
+		AllowOrigins:     origins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Requested-With"},
 		ExposeHeaders:    []string{"Content-Length", "Content-Type"},
-		AllowCredentials: false, // 认证走 Authorization，与 AllowOrigins: * 组合时须为 false
+		AllowCredentials: false, // 认证走 Authorization 头，不用 Cookie
 		MaxAge:           12 * time.Hour,
 	}
 	r.Use(cors.New(config))
@@ -90,8 +110,20 @@ func startServer(r *gin.Engine) {
 	if addr == "" {
 		addr = ":8080"
 	}
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: r,
+		// 防 Slowloris：请求头必须在 10s 内发完
+		ReadHeaderTimeout: 10 * time.Second,
+		// 读/写超时给大文件上传与备份导出留足时间（慢网 600MB 备份），
+		// 同时避免连接被无限占用
+		ReadTimeout:    15 * time.Minute,
+		WriteTimeout:   15 * time.Minute,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 1 << 20,
+	}
 	applog.Logger.Info("HTTP 服务监听中", "addr", addr)
-	if err := r.Run(addr); err != nil {
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		applog.Logger.Error("HTTP 服务退出", "error", err)
 		panic(err)
 	}

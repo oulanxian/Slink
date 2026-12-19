@@ -1,129 +1,49 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import Slink from '../components/Slink.vue'
-import UserHome from '../components/UserHome.vue'
-import InitSetup from '../components/InitSetup.vue'
-
-import UploadPage from '../components/user/UploadPage.vue'
-import WatermarkPage from '../components/user/WatermarkPage.vue'
-import Dashboard from '../components/user/Dashboard.vue'
-import MyImages from '../components/user/MyImages.vue'
-import BasicSettings from '../components/user/BasicSettings.vue'
-import ApiReference from '../components/user/ApiReference.vue'
-
-import ImageManagement from '../components/admin/ImageManagement.vue'
-import SystemConsole from '../components/admin/SystemConsole.vue'
-import SystemSettings from '../components/admin/SystemSettings.vue'
-import UploadPolicySettings from '../components/admin/UploadPolicySettings.vue'
-import StorageStrategy from '../components/admin/StorageStrategy.vue'
-import StorageStrategyEdit from '../components/admin/StorageStrategyEdit.vue'
-import UserManagement from '../components/admin/UserManagement.vue'
-import UserEdit from '../components/admin/UserEdit.vue'
-
 import { setupRouterGuards } from './guards'
 
+// 路由懒加载：访客打开首页不再下载管理员全套代码
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
+    { path: '/', name: 'index', component: () => import('../components/Slink.vue') },
+    { path: '/init', name: 'init-setup', component: () => import('../components/InitSetup.vue') },
     {
-      path: '/',
-      name: 'index',
-      component: Slink,
-    },
-    {
-      path: '/init',
-      name: 'init-setup',
-      component: InitSetup,
+      path: '/share/:code',
+      name: 'share-view',
+      component: () => import('../components/user/ShareView.vue'),
     },
     {
       path: '/admin',
       name: 'admin',
-      component: UserHome,
+      component: () => import('../components/UserHome.vue'),
       children: [
-        {
-          path: '',
-          name: 'admin-upload',
-          component: UploadPage,
-        },
-        {
-          path: 'watermark',
-          name: 'admin-watermark',
-          component: WatermarkPage,
-        },
-        {
-          path: 'dashboard',
-          name: 'admin-dashboard',
-          component: Dashboard,
-        },
-        {
-          path: 'images',
-          name: 'admin-images',
-          component: MyImages,
-        },
-        {
-          path: 'basic-settings',
-          name: 'admin-basic-settings',
-          component: BasicSettings,
-        },
-        {
-          path: 'api-reference',
-          name: 'admin-api-reference',
-          component: ApiReference,
-        },
-        {
-          path: 'image-management',
-          name: 'admin-image-management',
-          component: ImageManagement,
-        },
-        {
-          path: 'console',
-          name: 'admin-console',
-          component: SystemConsole,
-        },
-        {
-          path: 'storage',
-          name: 'admin-storage',
-          component: StorageStrategy,
-        },
-        {
-          path: 'storage/create',
-          name: 'admin-storage-create',
-          component: StorageStrategyEdit,
-        },
-        {
-          path: 'storage/edit/:id',
-          name: 'admin-storage-edit',
-          component: StorageStrategyEdit,
-        },
-        {
-          path: 'upload-policy',
-          name: 'admin-upload-policy',
-          component: UploadPolicySettings,
-        },
-        {
-          path: 'settings',
-          name: 'admin-settings',
-          component: SystemSettings,
-        },
-        {
-          path: 'users',
-          name: 'admin-users',
-          component: UserManagement,
-        },
-        {
-          path: 'users/create',
-          name: 'admin-users-create',
-          component: UserEdit,
-        },
-        {
-          path: 'users/edit/:id',
-          name: 'admin-users-edit',
-          component: UserEdit,
-        },
+        { path: '', name: 'admin-upload', component: () => import('../components/user/UploadPage.vue') },
+        { path: 'watermark', name: 'admin-watermark', component: () => import('../components/user/WatermarkPage.vue') },
+        { path: 'dashboard', name: 'admin-dashboard', component: () => import('../components/user/Dashboard.vue') },
+        { path: 'images', name: 'admin-images', component: () => import('../components/user/MyImages.vue') },
+        { path: 'tokens', name: 'admin-tokens', component: () => import('../components/user/TokenManagement.vue') },
+        { path: 'shares', name: 'admin-shares', component: () => import('../components/user/ShareManagement.vue') },
+        { path: 'basic-settings', name: 'admin-basic-settings', component: () => import('../components/user/BasicSettings.vue') },
+        { path: 'api-reference', name: 'admin-api-reference', component: () => import('../components/user/ApiReference.vue') },
+        { path: 'image-management', name: 'admin-image-management', component: () => import('../components/admin/ImageManagement.vue') },
+        { path: 'console', name: 'admin-console', component: () => import('../components/admin/SystemConsole.vue') },
+        { path: 'storage', name: 'admin-storage', component: () => import('../components/admin/StorageStrategy.vue') },
+        { path: 'storage/create', name: 'admin-storage-create', component: () => import('../components/admin/StorageStrategyEdit.vue') },
+        { path: 'storage/edit/:id', name: 'admin-storage-edit', component: () => import('../components/admin/StorageStrategyEdit.vue') },
+        { path: 'upload-policy', name: 'admin-upload-policy', component: () => import('../components/admin/UploadPolicySettings.vue') },
+        { path: 'settings', name: 'admin-settings', component: () => import('../components/admin/SystemSettings.vue') },
+        { path: 'users', name: 'admin-users', component: () => import('../components/admin/UserManagement.vue') },
+        { path: 'users/create', name: 'admin-users-create', component: () => import('../components/admin/UserEdit.vue') },
+        { path: 'users/edit/:id', name: 'admin-users-edit', component: () => import('../components/admin/UserEdit.vue') },
       ],
+    },
+    {
+      path: '/:pathMatch(.*)*',
+      name: 'not-found',
+      component: () => import('../components/NotFound.vue'),
     },
   ],
 })
 
 setupRouterGuards(router)
-
 export default router

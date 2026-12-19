@@ -8,7 +8,7 @@
             图片水印
           </h2>
           <p class="wm-desc">
-            在浏览器中按「上传策略」里的水印配置叠加水印后再上传。GIF 仅处理首帧；字体/水印图需可通过本站
+            在浏览器中按「上传策略」里的水印配置叠加水印后再上传。GIF 仅处理首帧并转为 PNG，WebP 尽量保持原格式；字体/水印图加载失败会明确报错、不会上传无水印原图。字体/水印图需可通过本站
             <code class="mono">/static/</code> 访问。
           </p>
         </div>
@@ -142,7 +142,8 @@ onUnmounted(() => {
 function onPick(e: Event) {
   const t = e.target as HTMLInputElement
   const f = t.files?.[0]
-  if (f && f.type.startsWith('image/')) {
+  if (f && !f.type.startsWith('image/')) { toast.warning('请选择图片文件'); return }
+  if (f) {
     file.value = f
     lastLink.value = ''
     if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value)
@@ -153,7 +154,8 @@ function onPick(e: Event) {
 function onDrop(e: DragEvent) {
   dragOver.value = false
   const f = e.dataTransfer?.files?.[0]
-  if (f && f.type.startsWith('image/')) {
+  if (f && !f.type.startsWith('image/')) { toast.warning('请选择图片文件'); return }
+  if (f) {
     file.value = f
     lastLink.value = ''
     if (previewUrl.value.startsWith('blob:')) URL.revokeObjectURL(previewUrl.value)
@@ -162,7 +164,9 @@ function onDrop(e: DragEvent) {
 }
 
 async function processAndUpload() {
-  if (!file.value || !policy.value || busy.value) return
+  if (busy.value) return
+  if (!file.value) { toast.warning('请先选择图片'); return }
+  if (!policy.value) { toast.error(loadError.value || '上传策略未加载成功，无法应用水印，请刷新重试'); return }
   busy.value = true
   try {
     const out = await watermarkedFileFromPolicy(

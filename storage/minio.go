@@ -2,11 +2,9 @@ package storage
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"mime/multipart"
-	"path/filepath"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -32,7 +30,9 @@ func NewMinioStorage(cfg *Config) (*MinioStorage, error) {
 	}
 
 	// 检查存储桶是否存在
-	exists, err := client.BucketExists(context.Background(), cfg.Bucket)
+	bctx, bcancel := probeCtx()
+	exists, err := client.BucketExists(bctx, cfg.Bucket)
+	bcancel()
 	if err != nil {
 		return nil, fmt.Errorf("检查存储桶失败: %w", err)
 	}
@@ -73,11 +73,17 @@ func (s *MinioStorage) Upload(file *multipart.FileHeader, path string) (string, 
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 Minio
-	_, err = s.client.PutObject(context.Background(), s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
-		ContentType: file.Header.Get("Content-Type"),
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	ct := file.Header.Get("Content-Type")
+	if ct == "" {
+		ct = contentTypeForPath(key)
+	}
+	_, err = s.client.PutObject(ctx, s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
+		ContentType: ct,
 	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 Minio 失败: %w", err)
@@ -89,10 +95,14 @@ func (s *MinioStorage) Upload(file *multipart.FileHeader, path string) (string, 
 // UploadBytes 上传字节数据
 func (s *MinioStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 Minio
-	_, err := s.client.PutObject(context.Background(), s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{})
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	_, err := s.client.PutObject(ctx, s.bucket, key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{
+		ContentType: contentTypeForPath(key),
+	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 Minio 失败: %w", err)
 	}
@@ -102,7 +112,9 @@ func (s *MinioStorage) UploadBytes(data []byte, filename string, path string) (s
 
 // Delete 删除文件
 func (s *MinioStorage) Delete(path string) error {
-	err := s.client.RemoveObject(context.Background(), s.bucket, path, minio.RemoveObjectOptions{})
+	ctx, cancel := probeCtx()
+	defer cancel()
+	err := s.client.RemoveObject(ctx, s.bucket, path, minio.RemoveObjectOptions{})
 	if err != nil {
 		return fmt.Errorf("删除 Minio 文件失败: %w", err)
 	}
@@ -116,18 +128,28 @@ func (s *MinioStorage) GetURL(path string) string {
 
 // Exists 检查文件是否存在
 func (s *MinioStorage) Exists(path string) (bool, error) {
-	_, err := s.client.StatObject(context.Background(), s.bucket, path, minio.StatObjectOptions{})
+	ctx, cancel := probeCtx()
+	defer cancel()
+	_, err := s.client.StatObject(ctx, s.bucket, path, minio.StatObjectOptions{})
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
 
 // GetSize 获取文件大小
 func (s *MinioStorage) GetSize(path string) (int64, error) {
-	info, err := s.client.StatObject(context.Background(), s.bucket, path, minio.StatObjectOptions{})
+	ctx, cancel := probeCtx()
+	defer cancel()
+	info, err := s.client.StatObject(ctx, s.bucket, path, minio.StatObjectOptions{})
 	if err != nil {
 		return 0, err
 	}
 	return info.Size, nil
 }
+
+// Close MinIO 客户端无长连接需释放
+func (s *MinioStorage) Close() error { return nil }

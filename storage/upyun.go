@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"path/filepath"
 
 	"github.com/upyun/go-sdk/v3/upyun"
 )
@@ -23,12 +22,13 @@ func NewUpyunStorage(cfg *Config) (*UpyunStorage, error) {
 	client := upyun.NewUpYun(&upyun.UpYunConfig{
 		Bucket:   cfg.Bucket,
 		Operator: cfg.AccessKey,
+		UseHTTP:  !cfg.UseSSL,
 		Password: cfg.SecretKey,
 	})
 
 	domain := cfg.Domain
 	if domain == "" {
-		domain = fmt.Sprintf("http://%s.b0.upaiyun.com", cfg.Bucket)
+		domain = fmt.Sprintf("https://%s.b0.upaiyun.com", cfg.Bucket)
 	}
 
 	return &UpyunStorage{
@@ -54,12 +54,13 @@ func (s *UpyunStorage) Upload(file *multipart.FileHeader, path string) (string, 
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到又拍云
 	err = s.client.Put(&upyun.PutObjectConfig{
-		Path:   key,
-		Reader: bytes.NewReader(data),
+		Path:    key,
+		Reader:  bytes.NewReader(data),
+		Headers: map[string]string{"Content-Type": contentTypeForPath(key)},
 	})
 	if err != nil {
 		return "", fmt.Errorf("上传到又拍云失败: %w", err)
@@ -71,12 +72,13 @@ func (s *UpyunStorage) Upload(file *multipart.FileHeader, path string) (string, 
 // UploadBytes 上传字节数据
 func (s *UpyunStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到又拍云
 	err := s.client.Put(&upyun.PutObjectConfig{
-		Path:   key,
-		Reader: bytes.NewReader(data),
+		Path:    key,
+		Reader:  bytes.NewReader(data),
+		Headers: map[string]string{"Content-Type": contentTypeForPath(key)},
 	})
 	if err != nil {
 		return "", fmt.Errorf("上传到又拍云失败: %w", err)
@@ -105,7 +107,10 @@ func (s *UpyunStorage) GetURL(path string) string {
 func (s *UpyunStorage) Exists(path string) (bool, error) {
 	_, err := s.client.GetInfo(path)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
@@ -118,3 +123,6 @@ func (s *UpyunStorage) GetSize(path string) (int64, error) {
 	}
 	return info.Size, nil
 }
+
+// Close 又拍云客户端无长连接需释放
+func (s *UpyunStorage) Close() error { return nil }

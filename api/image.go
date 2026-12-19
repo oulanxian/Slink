@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -75,9 +74,18 @@ func UploadImage(c *gin.Context) {
 	if !ok {
 		return
 	}
+	release, ok := guardUploadRequest(c, policy)
+	if !ok {
+		return
+	}
+	defer release()
 
 	// 获取文件
 	file, err := c.FormFile("image")
+	if isBodyTooLarge(err) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件大小超过限制"})
+		return
+	}
 	if err != nil {
 		applog.Logger.Warn("upload: no file", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "未选择图片"})
@@ -88,25 +96,10 @@ func UploadImage(c *gin.Context) {
 		"filename", file.Filename, "size", file.Size, "content_type", file.Header.Get("Content-Type"), "client_ip", c.ClientIP())
 
 	// 检查文件大小限制
-	maxSizeKB := policy.MaximumFileSize
+	maxSizeKB := policy.EffectiveMaximumFileSizeKB()
 	if file.Size > int64(maxSizeKB*1024) {
 		applog.Logger.Warn("upload: file too large", "request_id", rid, "handler", "UploadImage", "user_id", userID, "size", file.Size, "max_kb", maxSizeKB)
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
-		return
-	}
-
-	// 检查文件类型
-	fileExt := strings.ToLower(filepath.Ext(file.Filename))
-	isValidType := false
-	for _, suffix := range policy.AcceptedFileSuffixes {
-		if "."+suffix == fileExt {
-			isValidType = true
-			break
-		}
-	}
-	if !isValidType {
-		applog.Logger.Warn("upload: bad file type", "request_id", rid, "handler", "UploadImage", "user_id", userID, "ext", fileExt)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件类型"})
 		return
 	}
 
@@ -121,6 +114,11 @@ func UploadImage(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传文件失败"})
 		return
 	}
+	if !validateUploadContent(c, policy, data, file.Filename) {
+		return
+	}
+	// 配额/去重/落盘/建记录临界区（防并发超配额与重复落盘）
+	defer lockUploadCritical(user.ID, hashBytesMD5(data))()
 
 	// 原样存储：落盘文件与原图格式/MD5 完全一致；容量按原图大小计
 	if !checkUserCapacity(c, user, int64(len(data))) {
@@ -129,7 +127,7 @@ func UploadImage(c *gin.Context) {
 	}
 
 	// 落盘前按内容 MD5 去重：重复图片只建引用记录，不再写入存储
-	if attemptDedupUpload(c, hashBytesMD5(data), userID.(uint), file.Filename, userConfig) {
+	if attemptDedupUpload(c, hashBytesMD5(data), user, file.Filename, userConfig) {
 		applog.Logger.Info("upload: dedup hit (pre-save)", "request_id", rid, "handler", "UploadImage", "user_id", userID)
 		return
 	}
@@ -169,7 +167,7 @@ func UploadImage(c *gin.Context) {
 		Path:        imageInfo.Path,
 		Name:        filepath.Base(imageInfo.Path),
 		OriginName:  imageInfo.OriginName,
-		Size:        int64(imageInfo.Size * 1024 * 1024), // 转换为字节
+		Size:        imageInfo.SizeBytes,
 		Mimetype:    imageInfo.Mimetype,
 		Extension:   imageInfo.Extension,
 		Md5:         imageInfo.MD5,
@@ -185,11 +183,18 @@ func UploadImage(c *gin.Context) {
 	model.SetImagePermissionFromUserConfig(imageRecord, userConfig)
 
 	// 保存到数据库（含MD5去重）
+	savedPath := imageInfo.Path
 	imageRecord, isDup, err := createImageRecordWithDedup(imageRecord)
 	if err != nil {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload: db insert failed", "request_id", rid, "handler", "UploadImage", "user_id", userID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
 		return
+	}
+
+	if isDup {
+		// 并发下已存在原始图：删掉刚落盘的副本，只保留引用记录
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 	}
 
 	// 更新用户图片数量
@@ -199,6 +204,7 @@ func UploadImage(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(imageRecord.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, imageInfo.OriginName, utilsConfig)
+	links = signPrivateLinks(links, pathname, imageInfo.OriginName, utilsConfig, isLocalStorageType(strategyConfigData.StorageType), imageRecord.Permissions, privateLinkTTL)
 
 	if isDup {
 		applog.Logger.Info("upload: dedup hit", "request_id", rid, "handler", "UploadImage", "user_id", userID,
@@ -217,6 +223,7 @@ func UploadImage(c *gin.Context) {
 			Pathname:   pathname,
 			OriginName: imageInfo.OriginName,
 			Size:       imageInfo.Size,
+			SizeBytes:  imageInfo.SizeBytes,
 			Mimetype:   imageInfo.Mimetype,
 			MD5:        imageInfo.MD5,
 			SHA1:       imageInfo.SHA1,
@@ -247,6 +254,11 @@ func UploadImageFromURL(c *gin.Context) {
 	if !ok {
 		return
 	}
+	release, ok := guardJSONRequest(c)
+	if !ok {
+		return
+	}
+	defer release()
 
 	// 解析请求体
 	var requestData struct {
@@ -260,48 +272,17 @@ func UploadImageFromURL(c *gin.Context) {
 	}
 
 	// 下载图片（带协议校验、超时与大小限制）
-	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.MaximumFileSize)
+	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.EffectiveMaximumFileSizeKB())
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	// 获取文件扩展名
-	urlPath := requestData.URL
-	ext := filepath.Ext(urlPath)
-	if ext == "" {
-		// 根据Content-Type推断扩展名
-		switch contentType {
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/png":
-			ext = ".png"
-		case "image/gif":
-			ext = ".gif"
-		case "image/webp":
-			ext = ".webp"
-		default:
-			ext = ".jpg"
-		}
-	}
-
-	// 检查文件类型
-	isValidType := false
-	for _, suffix := range policy.AcceptedFileSuffixes {
-		if "."+suffix == strings.ToLower(ext) {
-			isValidType = true
-			break
-		}
-	}
-	if !isValidType {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件类型"})
+	filename := filenameFromRemoteURL(requestData.URL, contentType, imageData)
+	if !validateUploadContent(c, policy, imageData, filename) {
 		return
 	}
-
-	filename := filepath.Base(urlPath)
-	if filename == "" || filename == "." {
-		filename = "image" + ext
-	}
+	defer lockUploadCritical(user.ID, hashBytesMD5(imageData))()
 
 	userConfig, err := user.GetUserConfig()
 	if err != nil {
@@ -314,7 +295,7 @@ func UploadImageFromURL(c *gin.Context) {
 	}
 
 	// 落盘前按内容 MD5 去重：重复图片只建引用记录，不再写入存储
-	if attemptDedupUpload(c, hashBytesMD5(imageData), userID.(uint), filename, userConfig) {
+	if attemptDedupUpload(c, hashBytesMD5(imageData), user, filename, userConfig) {
 		return
 	}
 
@@ -353,7 +334,7 @@ func UploadImageFromURL(c *gin.Context) {
 		Path:        imageInfo.Path,
 		Name:        filepath.Base(imageInfo.Path),
 		OriginName:  imageInfo.OriginName,
-		Size:        int64(imageInfo.Size * 1024 * 1024),
+		Size:        imageInfo.SizeBytes,
 		Mimetype:    imageInfo.Mimetype,
 		Extension:   imageInfo.Extension,
 		Md5:         imageInfo.MD5,
@@ -369,8 +350,14 @@ func UploadImageFromURL(c *gin.Context) {
 	model.SetImagePermissionFromUserConfig(imageRecord, userConfig)
 
 	// 保存到数据库（含MD5去重）
-	imageRecord, _, err = createImageRecordWithDedup(imageRecord)
+	savedPath := imageInfo.Path
+	var isDup bool
+	imageRecord, isDup, err = createImageRecordWithDedup(imageRecord)
+	if isDup {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
+	}
 	if err != nil {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
 		return
 	}
@@ -380,6 +367,7 @@ func UploadImageFromURL(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(imageRecord.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, imageInfo.OriginName, utilsConfig)
+	links = signPrivateLinks(links, pathname, imageInfo.OriginName, utilsConfig, isLocalStorageType(strategyConfigData.StorageType), imageRecord.Permissions, privateLinkTTL)
 
 	response := &UploadImageResponse{
 		Status:  true,
@@ -389,6 +377,7 @@ func UploadImageFromURL(c *gin.Context) {
 			Pathname:   pathname,
 			OriginName: imageInfo.OriginName,
 			Size:       imageInfo.Size,
+			SizeBytes:  imageInfo.SizeBytes,
 			Mimetype:   imageInfo.Mimetype,
 			MD5:        imageInfo.MD5,
 			SHA1:       imageInfo.SHA1,
@@ -610,8 +599,8 @@ func GetImages(c *gin.Context) {
 		limit = 500
 	}
 
-	// 分页获取用户的图片列表
-	images, total, err := model.GetImagesByUserIDPaginated(model.DB, userID.(uint), page, limit)
+	// 分页获取用户的图片列表（支持 keyword/search 服务端搜索）
+	images, total, err := model.GetImagesByUserIDPaginatedWithKeyword(model.DB, userID.(uint), page, limit, imageSearchKeyword(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取图片列表失败"})
 		return
@@ -647,6 +636,7 @@ func GetImages(c *gin.Context) {
 
 		pathname := normalizePathnameForLinks(img.Path)
 		links := utils.GenerateImageLinksWithConfig(pathname, img.OriginName, utilsConfig)
+		links = signPrivateLinks(links, pathname, img.OriginName, utilsConfig, strategyIsLocal(st), img.Permissions, privateLinkTTL)
 
 		imageData := ImageData{
 			ID:           img.ID,
@@ -716,21 +706,23 @@ func DeleteImage(c *gin.Context) {
 		return
 	}
 
-	// 删除图片记录
-	if err := model.DeleteImage(model.DB, uint(imageID)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除图片失败"})
-		return
+	// 删除记录；物理路径无其它引用时同步删文件（去重共享文件不会误删）
+	fileDeleted, err := deleteImageAndMaybeFile(image)
+	if err != nil {
+		// 记录可能已删、仅物理文件删除失败：如实告知，不假装全成功
+		applog.Logger.Warn("delete image: physical file cleanup failed", "image_id", imageID, "error", err)
 	}
+	model.DecrementUserImageCount(model.DB, image.UserID)
 
-	// 减少图片所有者的图片数量
-	if err := model.DecrementUserImageCount(model.DB, image.UserID); err != nil {
-		// 这里只是记录错误，不影响删除成功
+	resp := gin.H{
+		"status":       true,
+		"message":      "删除成功",
+		"file_deleted": fileDeleted,
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"status":  true,
-		"message": "删除成功",
-	})
+	if err != nil {
+		resp["warning"] = "图片记录已删除，但物理文件清理失败: " + err.Error()
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // BatchDeleteImages 批量删除图片
@@ -758,6 +750,13 @@ func BatchDeleteImages(c *gin.Context) {
 		return
 	}
 
+	if len(requestData.ImageIDs) > 500 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status":  false,
+			"message": "单次最多删除500张图片",
+		})
+		return
+	}
 	if len(requestData.ImageIDs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"status":  false,
@@ -784,10 +783,14 @@ func BatchDeleteImages(c *gin.Context) {
 			continue
 		}
 
-		// 删除图片记录
-		if err := model.DeleteImage(model.DB, imageID); err != nil {
-			failedIDs = append(failedIDs, imageID)
-			continue
+		// 删除记录并在无引用时同步删物理文件
+		if _, err := deleteImageAndMaybeFile(image); err != nil {
+			applog.Logger.Warn("batch delete: cleanup failed", "image_id", imageID, "error", err)
+			// 记录已删但文件清理失败时仍计成功（warning 已记日志）
+			if _, gerr := model.GetImageByID(model.DB, imageID); gerr == nil {
+				failedIDs = append(failedIDs, imageID)
+				continue
+			}
 		}
 
 		// 减少图片所有者的图片数量

@@ -2,13 +2,11 @@ package storage
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path/filepath"
 
 	"github.com/tencentyun/cos-go-sdk-v5"
 )
@@ -31,6 +29,7 @@ func NewCOSStorage(cfg *Config) (*COSStorage, error) {
 	// 创建 COS 客户端
 	baseURL := &cos.BaseURL{BucketURL: bucketURL}
 	client := cos.NewClient(baseURL, &http.Client{
+		Timeout: uploadTimeout,
 		Transport: &cos.AuthorizationTransport{
 			SecretID:  cfg.AccessKey,
 			SecretKey: cfg.SecretKey,
@@ -65,10 +64,14 @@ func (s *COSStorage) Upload(file *multipart.FileHeader, path string) (string, er
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 COS
-	_, err = s.client.Object.Put(context.Background(), key, bytes.NewReader(data), nil)
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	_, err = s.client.Object.Put(ctx, key, bytes.NewReader(data), &cos.ObjectPutOptions{
+		ObjectPutHeaderOptions: &cos.ObjectPutHeaderOptions{ContentType: contentTypeForPath(key)},
+	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 COS 失败: %w", err)
 	}
@@ -79,10 +82,14 @@ func (s *COSStorage) Upload(file *multipart.FileHeader, path string) (string, er
 // UploadBytes 上传字节数据
 func (s *COSStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 COS
-	_, err := s.client.Object.Put(context.Background(), key, bytes.NewReader(data), nil)
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	_, err := s.client.Object.Put(ctx, key, bytes.NewReader(data), &cos.ObjectPutOptions{
+		ObjectPutHeaderOptions: &cos.ObjectPutHeaderOptions{ContentType: contentTypeForPath(key)},
+	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 COS 失败: %w", err)
 	}
@@ -92,7 +99,9 @@ func (s *COSStorage) UploadBytes(data []byte, filename string, path string) (str
 
 // Delete 删除文件
 func (s *COSStorage) Delete(path string) error {
-	_, err := s.client.Object.Delete(context.Background(), path)
+	ctx, cancel := probeCtx()
+	defer cancel()
+	_, err := s.client.Object.Delete(ctx, path)
 	if err != nil {
 		return fmt.Errorf("删除 COS 文件失败: %w", err)
 	}
@@ -106,18 +115,28 @@ func (s *COSStorage) GetURL(path string) string {
 
 // Exists 检查文件是否存在
 func (s *COSStorage) Exists(path string) (bool, error) {
-	_, err := s.client.Object.Head(context.Background(), path, nil)
+	ctx, cancel := probeCtx()
+	defer cancel()
+	_, err := s.client.Object.Head(ctx, path, nil)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
 
 // GetSize 获取文件大小
 func (s *COSStorage) GetSize(path string) (int64, error) {
-	resp, err := s.client.Object.Head(context.Background(), path, nil)
+	ctx, cancel := probeCtx()
+	defer cancel()
+	resp, err := s.client.Object.Head(ctx, path, nil)
 	if err != nil {
 		return 0, err
 	}
 	return resp.ContentLength, nil
 }
+
+// Close COS 客户端无长连接需释放
+func (s *COSStorage) Close() error { return nil }

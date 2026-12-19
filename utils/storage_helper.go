@@ -2,155 +2,91 @@ package utils
 
 import (
 	"Slink/storage"
-	"bytes"
 	"crypto/md5"
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"mime/multipart"
+	"path"
 	"path/filepath"
 	"strings"
-
-	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
 )
 
 // SaveImageWithStorage 使用存储策略保存图片
 func SaveImageWithStorage(file *multipart.FileHeader, userID uint, pathRule, fileRule string, storageConfig *storage.Config) (*ImageInfo, error) {
-	// 打开文件
 	src, err := file.Open()
 	if err != nil {
 		return nil, fmt.Errorf("打开文件失败: %w", err)
 	}
 	defer src.Close()
-
-	// 检查文件类型
-	ext := strings.ToLower(filepath.Ext(file.Filename))
-	if !isValidImageExt(ext) {
-		return nil, fmt.Errorf("不支持的文件类型: %s", ext)
-	}
-
-	// 读取文件内容
 	data, err := io.ReadAll(src)
 	if err != nil {
 		return nil, fmt.Errorf("读取文件失败: %w", err)
 	}
-
-	// 计算哈希值
-	md5Hash := md5.Sum(data)
-	sha1Hash := sha1.Sum(data)
-	md5Str := hex.EncodeToString(md5Hash[:])
-	sha1Str := hex.EncodeToString(sha1Hash[:])
-
-	// 获取图片尺寸
-	img, _, err := image.DecodeConfig(bytes.NewReader(data))
-	var width, height int64
-	if err == nil {
-		width = int64(img.Width)
-		height = int64(img.Height)
-	}
-
-	// 根据用户组配置生成路径和文件名
-	pathDir := GeneratePathFromRule(pathRule, userID, file.Filename)
-	filename := GenerateFileNameFromRule(fileRule, userID, file.Filename, strings.TrimPrefix(ext, "."))
-
-	// 构建完整路径
-	fullPath := filepath.Join(pathDir, filename)
-
-	// 创建存储实例
-	store, err := storage.NewStorage(storageConfig)
-	if err != nil {
-		return nil, fmt.Errorf("创建存储实例失败: %w", err)
-	}
-
-	// 上传文件
-	uploadedPath, err := store.UploadBytes(data, filename, fullPath)
-	if err != nil {
-		return nil, fmt.Errorf("上传文件失败: %w", err)
-	}
-
-	// 获取MIME类型
-	mimetype := getMimeType(ext)
-
-	// 计算文件大小（MB）
-	sizeMB := float64(len(data)) / (1024 * 1024)
-
-	return &ImageInfo{
-		Path:       uploadedPath,
-		OriginName: file.Filename,
-		Size:       sizeMB,
-		Mimetype:   mimetype,
-		Extension:  strings.TrimPrefix(ext, "."),
-		MD5:        md5Str,
-		SHA1:       sha1Str,
-		Width:      width,
-		Height:     height,
-	}, nil
+	return SaveImageBytesWithStorage(data, file.Filename, userID, pathRule, fileRule, storageConfig)
 }
 
-// SaveImageBytesWithStorage 使用存储策略保存字节数据
+// SaveImageBytesWithStorage 使用存储策略保存字节数据。
+// 落盘前按魔数+解码校验真实图片类型，校验不过不写入存储。
 func SaveImageBytesWithStorage(data []byte, filename string, userID uint, pathRule, fileRule string, storageConfig *storage.Config) (*ImageInfo, error) {
-	// 检查文件类型
 	ext := strings.ToLower(filepath.Ext(filename))
-	if !isValidImageExt(ext) {
-		return nil, fmt.Errorf("不支持的文件类型: %s", ext)
+	_, width, height, err := ValidateImageContent(data, ext)
+	if err != nil {
+		return nil, err
 	}
 
-	// 计算哈希值
 	md5Hash := md5.Sum(data)
 	sha1Hash := sha1.Sum(data)
-	md5Str := hex.EncodeToString(md5Hash[:])
-	sha1Str := hex.EncodeToString(sha1Hash[:])
 
-	// 获取图片尺寸
-	img, _, err := image.DecodeConfig(bytes.NewReader(data))
-	var width, height int64
-	if err == nil {
-		width = int64(img.Width)
-		height = int64(img.Height)
-	}
-
-	// 根据用户组配置生成路径和文件名
 	pathDir := GeneratePathFromRule(pathRule, userID, filename)
 	newFilename := GenerateFileNameFromRule(fileRule, userID, filename, strings.TrimPrefix(ext, "."))
+	fullPath := path.Join(pathDir, newFilename)
 
-	// 构建完整路径
-	fullPath := filepath.Join(pathDir, newFilename)
-
-	// 创建存储实例
 	store, err := storage.NewStorage(storageConfig)
 	if err != nil {
 		return nil, fmt.Errorf("创建存储实例失败: %w", err)
 	}
+	defer store.Close()
 
-	// 上传文件
 	uploadedPath, err := store.UploadBytes(data, newFilename, fullPath)
 	if err != nil {
 		return nil, fmt.Errorf("上传文件失败: %w", err)
 	}
 
-	// 获取MIME类型
-	mimetype := getMimeType(ext)
-
-	// 计算文件大小（MB）
-	sizeMB := float64(len(data)) / (1024 * 1024)
-
 	return &ImageInfo{
 		Path:       uploadedPath,
 		OriginName: filename,
-		Size:       sizeMB,
-		Mimetype:   mimetype,
+		Size:       float64(len(data)) / (1024 * 1024),
+		SizeBytes:  int64(len(data)),
+		Mimetype:   getMimeType(ext),
 		Extension:  strings.TrimPrefix(ext, "."),
-		MD5:        md5Str,
-		SHA1:       sha1Str,
+		MD5:        hex.EncodeToString(md5Hash[:]),
+		SHA1:       hex.EncodeToString(sha1Hash[:]),
 		Width:      width,
 		Height:     height,
 	}, nil
+}
+
+// DeleteImageFromStorage 按存储配置删除物理文件（删除图片记录/清理孤儿文件用）。
+// storedPath 为 images.path 中保存的路径：本地存储为相对 static 的路径
+// （兼容带 static/ 前缀的旧记录），远程存储为含 BasePath 的完整 key。
+func DeleteImageFromStorage(storedPath string, storageConfig *storage.Config) error {
+	if strings.TrimSpace(storedPath) == "" {
+		return nil
+	}
+	store, err := storage.NewStorage(storageConfig)
+	if err != nil {
+		return fmt.Errorf("创建存储实例失败: %w", err)
+	}
+	defer store.Close()
+
+	p := strings.ReplaceAll(storedPath, "\\", "/")
+	if storageConfig.Type == "" || storageConfig.Type == "local" {
+		p = strings.TrimPrefix(p, "static/")
+		p = strings.TrimPrefix(p, "/")
+	}
+	return store.Delete(p)
 }
 
 // GetStorageConfigFromStrategy 从策略配置转换为存储配置

@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // LocalStorage 本地存储
@@ -46,6 +47,22 @@ func NewLocalStorage(config *Config) (*LocalStorage, error) {
 	}, nil
 }
 
+// resolve 把相对路径解析到 basePath 内，拒绝 .. 逃逸
+func (s *LocalStorage) resolve(p string) (string, error) {
+	base, err := filepath.Abs(s.basePath)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(base, filepath.FromSlash(strings.ReplaceAll(p, "\\", "/")))
+	if full != base && !strings.HasPrefix(full, base+string(filepath.Separator)) {
+		return "", fmt.Errorf("非法存储路径: %s", p)
+	}
+	return full, nil
+}
+
+// Close 本地存储无连接需释放
+func (s *LocalStorage) Close() error { return nil }
+
 // Upload 上传文件
 func (s *LocalStorage) Upload(file *multipart.FileHeader, path string) (string, error) {
 	// 打开源文件
@@ -55,12 +72,11 @@ func (s *LocalStorage) Upload(file *multipart.FileHeader, path string) (string, 
 	}
 	defer src.Close()
 
-	// 构建完整路径
-	fullPath := filepath.Join(s.basePath, path)
-
-	// 确保目录存在
-	dir := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	fullPath, err := s.resolve(path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 		return "", fmt.Errorf("创建目录失败: %w", err)
 	}
 
@@ -81,12 +97,11 @@ func (s *LocalStorage) Upload(file *multipart.FileHeader, path string) (string, 
 
 // UploadBytes 上传字节数据
 func (s *LocalStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
-	// 构建完整路径
-	fullPath := filepath.Join(s.basePath, path)
-
-	// 确保目录存在
-	dir := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	fullPath, err := s.resolve(path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
 		return "", fmt.Errorf("创建目录失败: %w", err)
 	}
 
@@ -100,7 +115,10 @@ func (s *LocalStorage) UploadBytes(data []byte, filename string, path string) (s
 
 // Delete 删除文件
 func (s *LocalStorage) Delete(path string) error {
-	fullPath := filepath.Join(s.basePath, path)
+	fullPath, err := s.resolve(path)
+	if err != nil {
+		return err
+	}
 	if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("删除文件失败: %w", err)
 	}
@@ -114,8 +132,11 @@ func (s *LocalStorage) GetURL(path string) string {
 
 // Exists 检查文件是否存在
 func (s *LocalStorage) Exists(path string) (bool, error) {
-	fullPath := filepath.Join(s.basePath, path)
-	_, err := os.Stat(fullPath)
+	fullPath, err := s.resolve(path)
+	if err != nil {
+		return false, err
+	}
+	_, err = os.Stat(fullPath)
 	if err == nil {
 		return true, nil
 	}
@@ -127,7 +148,10 @@ func (s *LocalStorage) Exists(path string) (bool, error) {
 
 // GetSize 获取文件大小
 func (s *LocalStorage) GetSize(path string) (int64, error) {
-	fullPath := filepath.Join(s.basePath, path)
+	fullPath, err := s.resolve(path)
+	if err != nil {
+		return 0, err
+	}
 	info, err := os.Stat(fullPath)
 	if err != nil {
 		return 0, err

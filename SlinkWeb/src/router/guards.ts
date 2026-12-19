@@ -3,8 +3,6 @@ import { useUserStore } from '../stores/user'
 import { http } from '../utils/request'
 
 const authRoutes = ['/admin']
-
-// 只有管理员能访问的路由
 const adminOnlyRoutes = [
   '/admin/users',
   '/admin/image-management',
@@ -15,7 +13,7 @@ const adminOnlyRoutes = [
 ]
 
 export function setupRouterGuards(router: Router) {
-  router.beforeEach(async (to, from, next) => {
+  router.beforeEach(async (to, _from, next) => {
     if (to.path === '/init') {
       try {
         const response = await http.get('/api/init/status')
@@ -29,46 +27,36 @@ export function setupRouterGuards(router: Router) {
     }
 
     const userStore = useUserStore()
+    if (!userStore.isLoggedIn) userStore.initUserFromStorage()
 
-    if (!userStore.isLoggedIn) {
-      const restored = userStore.initUserFromStorage()
-      if (restored) {
-        try {
-          await userStore.getUserInfo()
-        } catch {
-          userStore.logout()
-          next('/')
-          return
-        }
-      }
-    } else {
+    if (userStore.isLoggedIn) {
       try {
         await userStore.getUserInfo()
-      } catch {
-        userStore.logout()
-        next('/')
-        return
+      } catch (error: any) {
+        // 只有 401（token 失效）才登出；断网/后端 500/重启等瞬时故障保留 token，
+        // 页面内请求失败会各自提示，恢复后无需重新登录。
+        if (error?.response?.status === 401) {
+          userStore.logout()
+          if (to.path !== '/') {
+            next('/')
+            return
+          }
+        }
       }
     }
 
-    if (to.path === '/' && userStore.isLoggedIn) {
+    if (to.path === '/' && userStore.isLoggedIn && userStore.userInfo?.user_id) {
       next('/admin')
       return
     }
-
-    const requiresAuth = authRoutes.some((route) => to.path.startsWith(route))
-    if (requiresAuth && !userStore.isLoggedIn) {
+    if (authRoutes.some((r) => to.path.startsWith(r)) && !userStore.isLoggedIn) {
       next('/')
       return
     }
-
-    // 检查管理员权限
-    const requiresAdmin = adminOnlyRoutes.some((route) => to.path.startsWith(route))
-    if (requiresAdmin && !userStore.isAdmin) {
+    if (adminOnlyRoutes.some((r) => to.path.startsWith(r)) && !userStore.isAdmin) {
       next('/admin')
       return
     }
-
     next()
   })
 }

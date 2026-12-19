@@ -49,12 +49,16 @@ func GetUploadPolicyGroup(c *gin.Context) {
 // CreateUploadPolicyGroup 创建上传策略组
 func CreateUploadPolicyGroup(c *gin.Context) {
 	var body struct {
-		Name        string             `json:"name" binding:"required"`
-		Description string             `json:"description"`
-		Config      model.GroupConfig  `json:"config"`
+		Name        string            `json:"name" binding:"required"`
+		Description string            `json:"description"`
+		Config      model.GroupConfig `json:"config"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "参数错误"})
+		return
+	}
+	if err := model.ValidateGroupConfig(&body.Config); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
 		return
 	}
 	model.NormalizeWatermarkConfig(body.Config.WatermarkConfigs)
@@ -96,6 +100,10 @@ func UpdateUploadPolicyGroup(c *gin.Context) {
 	}
 	existing.Description = body.Description
 	if body.Config != nil {
+		if err := model.ValidateGroupConfig(body.Config); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+			return
+		}
 		model.NormalizeWatermarkConfig(body.Config.WatermarkConfigs)
 		existing.SetGroupConfig(body.Config)
 	}
@@ -204,6 +212,10 @@ func UpdateUploadPolicy(c *gin.Context) {
 	var body model.GroupConfig
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "请求参数错误"})
+		return
+	}
+	if err := model.ValidateGroupConfig(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
 		return
 	}
 	model.NormalizeWatermarkConfig(body.WatermarkConfigs)

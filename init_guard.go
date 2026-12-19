@@ -30,8 +30,18 @@ func InitGuard() gin.HandlerFunc {
 			return
 		}
 
-		// 初始化接口无需检查
+		// 初始化接口：status 始终可查；setup/test-* 仅未初始化时开放，
+		// 初始化完成后一律 403（防内网探测与抢注），与 api 层双重拦截。
 		if strings.HasPrefix(path, "/api/init") {
+			if path == "/api/init/status" {
+				c.Next()
+				return
+			}
+			if status := getCachedInitStatus(); status != nil && status.IsInitialized {
+				c.JSON(403, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+				c.Abort()
+				return
+			}
 			c.Next()
 			return
 		}
@@ -87,8 +97,11 @@ func getCachedInitStatus() *model.InitStatus {
 		return nil
 	}
 
-	// 更新缓存
-	initStatusCache.status = status
-	initStatusCache.updateAt = time.Now()
+	// 只缓存「已初始化」：未初始化状态若缓存，setup 成功后 5 秒内
+	// 登录等接口仍会被误判为未初始化而 403。
+	if status.IsInitialized {
+		initStatusCache.status = status
+		initStatusCache.updateAt = time.Now()
+	}
 	return status
 }

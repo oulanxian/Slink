@@ -1,28 +1,29 @@
 import { fileURLToPath, URL } from 'node:url'
-
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import type { PluginOption } from 'vite'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     vue(),
-    vueDevTools(),
+    // devtools 只在开发服务器启用，生产构建不带
+    ...(command === 'serve' ? [vueDevTools()] : []),
   ] as PluginOption[],
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url))
-    },
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  esbuild: {
+    // 生产构建兜底去掉 console，避免 token/密码等被调试日志带到控制台
+    drop: command === 'build' ? ['console', 'debugger'] : [],
   },
   server: {
     proxy: {
-      // 与 request.ts 空 baseURL 配合：dev 时请求 /api 转发到本机 Go 服务
       '/api': {
         target: process.env.SLINK_API_TARGET ?? 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
     },
   },
-})
+}))

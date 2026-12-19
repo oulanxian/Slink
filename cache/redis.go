@@ -158,15 +158,30 @@ func (c *RedisCache) Exists(key string) bool {
 	return val > 0
 }
 
-// Clear 清空当前DB的所有缓存
+// Clear 只删除本应用前缀（slink:*）的键，不再 FlushDB 误删同 DB 其它服务数据
 func (c *RedisCache) Clear() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	return c.client.FlushDB(ctx).Err()
+	var cursor uint64
+	for {
+		keys, next, err := c.client.Scan(ctx, cursor, "slink:*", 500).Result()
+		if err != nil {
+			return err
+		}
+		if len(keys) > 0 {
+			if err := c.client.Del(ctx, keys...).Err(); err != nil {
+				return err
+			}
+		}
+		cursor = next
+		if cursor == 0 {
+			return nil
+		}
+	}
 }
 
 // Close 关闭Redis连接

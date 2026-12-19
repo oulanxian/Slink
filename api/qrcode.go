@@ -44,8 +44,8 @@ func GenerateQRCode(c *gin.Context) {
 		return
 	}
 
-	// 检查权限（只能为自己的图片生成二维码）
-	if image.UserID != userID.(uint) {
+	// 检查权限（自己的图片或管理员）
+	if image.UserID != userID.(uint) && !isAdminRequest(c) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"status":  false,
 			"message": "无权限访问此图片",
@@ -64,6 +64,9 @@ func GenerateQRCode(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(image.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, image.OriginName, utilsConfig)
+	if st, err := model.GetStrategyForStoredImage(model.DB, image.StrategyID); err == nil {
+		links = signPrivateLinks(links, pathname, image.OriginName, utilsConfig, strategyIsLocal(st), image.Permissions, privateLinkTTL)
+	}
 
 	// 生成二维码
 	qr, err := qrcode.New(links["url"], qrcode.Medium)
@@ -90,6 +93,7 @@ func GenerateQRCode(c *gin.Context) {
 
 	// 返回二维码图片
 	c.Header("Content-Type", "image/png")
+	c.Header("Cache-Control", "private, no-store")
 	c.Header("Content-Length", strconv.Itoa(len(pngBytes)))
 	c.Data(http.StatusOK, "image/png", pngBytes)
 }
@@ -127,8 +131,8 @@ func GenerateQRCodeBase64(c *gin.Context) {
 		return
 	}
 
-	// 检查权限
-	if image.UserID != userID.(uint) {
+	// 检查权限（自己的图片或管理员）
+	if image.UserID != userID.(uint) && !isAdminRequest(c) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"status":  false,
 			"message": "无权限访问此图片",
@@ -147,6 +151,9 @@ func GenerateQRCodeBase64(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(image.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, image.OriginName, utilsConfig)
+	if st, err := model.GetStrategyForStoredImage(model.DB, image.StrategyID); err == nil {
+		links = signPrivateLinks(links, pathname, image.OriginName, utilsConfig, strategyIsLocal(st), image.Permissions, privateLinkTTL)
+	}
 
 	// 生成二维码
 	qr, err := qrcode.New(links["url"], qrcode.Medium)

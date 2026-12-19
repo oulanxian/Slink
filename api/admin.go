@@ -129,28 +129,50 @@ func UpdateConfigs(c *gin.Context) {
 func AdminGetImages(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
-	if page < 1 { page = 1 }
-	if limit < 1 { limit = 20 }
-	if limit > 500 { limit = 500 }
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 {
+		limit = 20
+	}
+	if limit > 500 {
+		limit = 500
+	}
 
-	images, total, err := model.GetAllImagesPaginated(model.DB, page, limit)
+	images, total, err := model.GetAllImagesPaginatedWithKeyword(model.DB, page, limit, imageSearchKeyword(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "获取图片列表失败"})
 		return
 	}
 
-	var list []map[string]interface{}
+	list := make([]map[string]interface{}, 0, len(images))
+	// 策略按 ID 缓存，避免逐图查库（N+1）
+	type strategyEntry struct {
+		name    string
+		config  *utils.StrategyConfig
+		isLocal bool
+	}
+	strategyCache := map[uint]*strategyEntry{}
 	for i := range images {
 		img := &images[i]
-		// 生成访问链接与策略名，供管理端预览/复制（与图片列表接口保持一致）
-		strategyName := ""
-		var links map[string]string
-		if utilsConfig, err := strategyUtilsConfigForStoredImage(model.DB, img); err == nil {
-			pathname := normalizePathnameForLinks(img.Path)
-			links = utils.GenerateImageLinksWithConfig(pathname, img.OriginName, utilsConfig)
+		entry, cached := strategyCache[img.StrategyID]
+		if !cached {
+			entry = &strategyEntry{}
+			if st, err := model.GetStrategyForStoredImage(model.DB, img.StrategyID); err == nil {
+				entry.name = st.Name
+				entry.isLocal = strategyIsLocal(st)
+				if cfg, err := strategyUtilsConfigFromModel(st); err == nil {
+					entry.config = cfg
+				}
+			}
+			strategyCache[img.StrategyID] = entry
 		}
-		if st, err := model.GetStrategyForStoredImage(model.DB, img.StrategyID); err == nil {
-			strategyName = st.Name
+		strategyName := entry.name
+		var links map[string]string
+		if entry.config != nil {
+			pathname := normalizePathnameForLinks(img.Path)
+			links = utils.GenerateImageLinksWithConfig(pathname, img.OriginName, entry.config)
+			links = signPrivateLinks(links, pathname, img.OriginName, entry.config, entry.isLocal, img.Permissions, privateLinkTTL)
 		}
 		list = append(list, map[string]interface{}{
 			"id":            img.ID,
@@ -194,35 +216,48 @@ func GetSystemStats(c *gin.Context) {
 	db.Model(&model.Images{}).Select("COALESCE(SUM(size), 0)").Scan(&totalSize)
 	totalSizeMB := float64(totalSize) / (1024 * 1024)
 
-	// 获取今日上传数量
-	today := time.Now().Format("2006-01-02")
-	var todayUpload int64
-	db.Model(&model.Images{}).Where("DATE(created_at) = ?", today).Count(&todayUpload)
+	now := time.Now()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	countSince := func(since time.Time) int64 {
+		var n int64
+		db.Model(&model.Images{}).Where("created_at >= ?", since).Count(&n)
+		return n
+	}
+	var todayUpload, yesterdayUpload int64
+	db.Model(&model.Images{}).Where("created_at >= ?", dayStart).Count(&todayUpload)
+	db.Model(&model.Images{}).
+		Where("created_at >= ? AND created_at < ?", dayStart.AddDate(0, 0, -1), dayStart).
+		Count(&yesterdayUpload)
+	weekStart := dayStart.AddDate(0, 0, -int(now.Weekday()))
+	weekUpload := countSince(weekStart)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	monthUpload := countSince(monthStart)
 
-	// 获取昨日上传数量
-	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
-	var yesterdayUpload int64
-	db.Model(&model.Images{}).Where("DATE(created_at) = ?", yesterday).Count(&yesterdayUpload)
-
-	// 获取本周上传数量
-	weekStart := time.Now().AddDate(0, 0, -int(time.Now().Weekday()))
-	var weekUpload int64
-	db.Model(&model.Images{}).Where("created_at >= ?", weekStart).Count(&weekUpload)
-
-	// 获取本月上传数量
-	monthStart := time.Date(time.Now().Year(), time.Now().Month(), 1, 0, 0, 0, 0, time.Now().Location())
-	var monthUpload int64
-	db.Model(&model.Images{}).Where("created_at >= ?", monthStart).Count(&monthUpload)
-
-	// 获取近30天的上传趋势数据
-	var trendData []map[string]interface{}
+	// 近30天趋势：一次 GROUP BY 查询（此前逐天 30 次查询）
+	type trendRow struct {
+		Day   string
+		Count int64
+	}
+	var trendRows []trendRow
+	db.Model(&model.Images{}).
+		Select("DATE(created_at) AS day, COUNT(*) AS count").
+		Where("created_at >= ?", dayStart.AddDate(0, 0, -29)).
+		Group("DATE(created_at)").Scan(&trendRows)
+	countByDay := make(map[string]int64, len(trendRows))
+	for _, r := range trendRows {
+		// 不同 DB 返回的日期字符串可能带时间部分，截取前 10 位
+		day := r.Day
+		if len(day) > 10 {
+			day = day[:10]
+		}
+		countByDay[day] = r.Count
+	}
+	trendData := make([]map[string]interface{}, 0, 30)
 	for i := 29; i >= 0; i-- {
-		date := time.Now().AddDate(0, 0, -i).Format("2006-01-02")
-		var count int64
-		db.Model(&model.Images{}).Where("DATE(created_at) = ?", date).Count(&count)
+		date := dayStart.AddDate(0, 0, -i).Format("2006-01-02")
 		trendData = append(trendData, map[string]interface{}{
 			"date":  date,
-			"count": count,
+			"count": countByDay[date],
 		})
 	}
 

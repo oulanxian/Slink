@@ -2,6 +2,8 @@ package model
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -194,7 +196,7 @@ func NewDefaultGroupConfig() GroupConfig {
 		PathNamingRule:             "{Y}/{m}/{d}",
 		ImageSaveFormat:            nil,
 		ImageSaveQuality:           0, // 0=不处理,原样存储(与原图 MD5 一致);1~99 仅对 JPEG/格式转换生效
-		AcceptedFileSuffixes:       []string{"jpeg", "jpg", "png", "gif", "tif", "bmp", "ico", "psd", "webp"},
+		AcceptedFileSuffixes:       []string{"jpeg", "jpg", "png", "gif", "bmp", "webp"},
 		IsEnableOriginalProtection: 0,
 		ImageCacheTTL:              2626560,
 		IsEnableWatermark:          0,
@@ -238,6 +240,75 @@ func InitDefaultGroups(db *gorm.DB) error {
 		}
 
 		return db.Create(&defaultGroup).Error
+	}
+	return nil
+}
+
+// SupportedUploadSuffixes 上传侧真正支持的后缀（与 utils 落盘白名单一致）。
+// tif/ico/psd/svg 等不在此列：内容校验无法通过或可携带脚本，策略里配了也传不上。
+var SupportedUploadSuffixes = map[string]bool{
+	"jpeg": true, "jpg": true, "png": true, "gif": true, "bmp": true, "webp": true,
+}
+
+const (
+	// MaxUploadFileSizeKB 单文件大小硬上限（64MB），保护小内存机器
+	MaxUploadFileSizeKB = 64 * 1024
+	// DefaultUploadFileSizeKB 策略未配置/为 0 时的回退值
+	DefaultUploadFileSizeKB = 15120
+)
+
+// EffectiveMaximumFileSizeKB 策略最大值（0 或超硬上限时钳制，避免 0 导致全部上传被拒）
+func (c *GroupConfig) EffectiveMaximumFileSizeKB() uint {
+	if c == nil || c.MaximumFileSize == 0 {
+		return DefaultUploadFileSizeKB
+	}
+	if c.MaximumFileSize > MaxUploadFileSizeKB {
+		return MaxUploadFileSizeKB
+	}
+	return c.MaximumFileSize
+}
+
+// ValidateGroupConfig 校验上传策略参数（管理员保存时调用）
+func ValidateGroupConfig(c *GroupConfig) error {
+	if c == nil {
+		return fmt.Errorf("上传策略不能为空")
+	}
+	if c.MaximumFileSize == 0 {
+		return fmt.Errorf("单文件大小上限不能为 0")
+	}
+	if c.MaximumFileSize > MaxUploadFileSizeKB {
+		return fmt.Errorf("单文件大小上限不能超过 %dKB（64MB）", MaxUploadFileSizeKB)
+	}
+	if c.ConcurrentUploadNum > 50 {
+		return fmt.Errorf("并发上传数不能超过 50")
+	}
+	if c.ImageSaveQuality > 100 {
+		return fmt.Errorf("图片质量不能超过 100")
+	}
+	if len(c.AcceptedFileSuffixes) == 0 {
+		return fmt.Errorf("至少保留一种允许的文件后缀")
+	}
+	for _, suf := range c.AcceptedFileSuffixes {
+		suf = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(suf), "."))
+		if !SupportedUploadSuffixes[suf] {
+			return fmt.Errorf("不支持的文件后缀 %q（仅支持 jpeg/jpg/png/gif/bmp/webp）", suf)
+		}
+	}
+	for _, rule := range []string{c.PathNamingRule, c.FileNamingRule} {
+		if len(rule) > 512 {
+			return fmt.Errorf("命名规则过长")
+		}
+		if strings.Contains(rule, "\\") {
+			return fmt.Errorf("命名规则不能包含反斜杠")
+		}
+		if strings.HasPrefix(rule, "/") {
+			return fmt.Errorf("命名规则不能是绝对路径")
+		}
+		for _, seg := range strings.Split(rule, "/") {
+			if seg == ".." {
+				return fmt.Errorf("命名规则不能包含 ..")
+			}
+		}
 	}
 	return nil
 }

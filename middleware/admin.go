@@ -11,16 +11,17 @@ import (
 // 否则任意用户都能调用 /api/admin/*（改配置、删用户、导出备份等）。
 func AdminAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		userID, exists := c.Get("userID")
-		if !exists {
+		rawID, exists := c.Get("userID")
+		userID, isUint := rawID.(uint)
+		if !exists || !isUint {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户未认证"})
 			c.Abort()
 			return
 		}
 
-		user, err := GetCachedUser(userID.(uint))
+		user, err := GetCachedUser(userID)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取用户信息失败"})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "用户不存在或已失效"})
 			c.Abort()
 			return
 		}

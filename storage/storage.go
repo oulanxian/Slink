@@ -1,7 +1,12 @@
 package storage
 
 import (
+	"context"
+	"fmt"
 	"mime/multipart"
+	"path"
+	"strings"
+	"time"
 )
 
 // Storage 存储接口
@@ -23,6 +28,62 @@ type Storage interface {
 
 	// GetSize 获取文件大小
 	GetSize(path string) (int64, error)
+
+	// Close 释放连接等资源（FTP/SFTP 必须调用，其余后端为空操作）
+	Close() error
+}
+
+const (
+	// uploadTimeout 单次上传/删除的网络超时，避免慢后端长期占用 goroutine
+	uploadTimeout = 120 * time.Second
+	// probeTimeout Exists/GetSize 等探测操作超时
+	probeTimeout = 20 * time.Second
+)
+
+func uploadCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), uploadTimeout)
+}
+
+func probeCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), probeTimeout)
+}
+
+// contentTypeForPath 按扩展名推断 Content-Type（UploadBytes 设置对象元数据用）
+func contentTypeForPath(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".bmp":
+		return "image/bmp"
+	case ".webp":
+		return "image/webp"
+	}
+	return "application/octet-stream"
+}
+
+// objectKey 拼接远程存储 key，统一正斜杠（Windows 下 filepath.Join 会产生反斜杠）
+func objectKey(basePath, p string) string {
+	p = strings.ReplaceAll(p, "\\", "/")
+	basePath = strings.ReplaceAll(basePath, "\\", "/")
+	return strings.TrimPrefix(path.Join(basePath, p), "/")
+}
+
+// isNotFoundErr 粗略区分"对象不存在"与其它错误（各 SDK 错误形态不一）
+func isNotFoundErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, kw := range []string{"not found", "notfound", "no such key", "nosuchkey", "404", "612", "does not exist", "no such file"} {
+		if strings.Contains(msg, kw) {
+			return true
+		}
+	}
+	return false
 }
 
 // Config 存储配置
@@ -62,7 +123,10 @@ func NewStorage(config *Config) (Storage, error) {
 		return NewFTPStorage(config)
 	case "webdav":
 		return NewWebDAVStorage(config)
-	default:
+	case "":
+		// 未指定类型时按本地存储（默认策略的兼容行为）
 		return NewLocalStorage(config)
+	default:
+		return nil, fmt.Errorf("不支持的存储类型: %q", config.Type)
 	}
 }

@@ -30,7 +30,7 @@ type FileCache struct {
 // CacheItem 缓存项
 type CacheItem struct {
 	Value     interface{} `json:"value"`
-	ExpiresAt int64       `json:"expires_at"` // Unix timestamp
+	ExpiresAt int64       `json:"expires_at"` // Unix 毫秒时间戳
 }
 
 // NewFileCache 创建文件缓存实例
@@ -76,10 +76,8 @@ func (c *FileCache) Get(key string) (interface{}, error) {
 		return nil, fmt.Errorf("解析缓存失败: %w", err)
 	}
 
-	// 检查是否过期
-	if item.ExpiresAt > 0 && time.Now().Unix() > item.ExpiresAt {
-		// 删除过期缓存
-		os.Remove(filePath)
+	// 检查是否过期（不在读锁内删文件，过期文件由清理协程回收）
+	if item.ExpiresAt > 0 && time.Now().UnixMilli() > item.ExpiresAt {
 		return nil, fmt.Errorf("缓存已过期")
 	}
 
@@ -106,7 +104,7 @@ func (c *FileCache) Set(key string, value interface{}, ttl time.Duration) error 
 
 	// 设置过期时间
 	if ttl > 0 {
-		item.ExpiresAt = time.Now().Add(ttl).Unix()
+		item.ExpiresAt = time.Now().Add(ttl).UnixMilli()
 	}
 
 	// 序列化
@@ -214,7 +212,7 @@ func (c *FileCache) cleanupExpiredFiles(dir string) {
 		}
 
 		// 检查是否过期
-		if item.ExpiresAt > 0 && time.Now().Unix() > item.ExpiresAt {
+		if item.ExpiresAt > 0 && time.Now().UnixMilli() > item.ExpiresAt {
 			os.Remove(path)
 		}
 	}
@@ -238,22 +236,23 @@ func NewMemoryCache() *MemoryCache {
 	return cache
 }
 
-// Get 获取缓存
+// Get 获取缓存（过期删除需要写锁，不能在读锁内 delete map）
 func (c *MemoryCache) Get(key string) (interface{}, error) {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-
 	item, exists := c.data[key]
+	c.mu.RUnlock()
 	if !exists {
 		return nil, fmt.Errorf("缓存不存在")
 	}
-
-	// 检查是否过期
-	if item.ExpiresAt > 0 && time.Now().Unix() > item.ExpiresAt {
-		delete(c.data, key)
+	if item.ExpiresAt > 0 && time.Now().UnixMilli() > item.ExpiresAt {
+		c.mu.Lock()
+		// 双检：可能已被并发 Set 刷新
+		if cur, ok := c.data[key]; ok && cur == item {
+			delete(c.data, key)
+		}
+		c.mu.Unlock()
 		return nil, fmt.Errorf("缓存已过期")
 	}
-
 	return item.Value, nil
 }
 
@@ -267,7 +266,7 @@ func (c *MemoryCache) Set(key string, value interface{}, ttl time.Duration) erro
 	}
 
 	if ttl > 0 {
-		item.ExpiresAt = time.Now().Add(ttl).Unix()
+		item.ExpiresAt = time.Now().Add(ttl).UnixMilli()
 	}
 
 	c.data[key] = item
@@ -308,7 +307,7 @@ func (c *MemoryCache) cleanupExpired() {
 
 	for range ticker.C {
 		c.mu.Lock()
-		now := time.Now().Unix()
+		now := time.Now().UnixMilli()
 		for key, item := range c.data {
 			if item.ExpiresAt > 0 && now > item.ExpiresAt {
 				delete(c.data, key)

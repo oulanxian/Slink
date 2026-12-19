@@ -26,7 +26,7 @@
       <pre class="code-block">Authorization: Bearer &lt;令牌&gt;</pre>
       <ul class="list-dots text-sm text-neutral-700">
         <li><strong>JWT</strong>：通过 <code class="mono-inline">POST /api/login</code> 取得，含用户身份，与网页登录一致。</li>
-        <li><strong>个人访问令牌（PAT）</strong>：在后台先登录网页，在「开放 API 说明」同账号下通过 <code class="mono-inline">POST /api/tokens</code> 创建（需 JWT），仅用于调用图片等接口，与 JWT 二选一即可。</li>
+        <li><strong>个人访问令牌（PAT）</strong>：登录网页后在侧边栏「访问令牌」页面创建（或通过 <code class="mono-inline">POST /api/tokens/</code>，需 JWT），仅用于调用图片等接口，与 JWT 二选一即可。</li>
       </ul>
     </div>
 

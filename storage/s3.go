@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"path/filepath"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -25,7 +24,7 @@ type S3Storage struct {
 // NewS3Storage 创建 S3 存储实例
 func NewS3Storage(cfg *Config) (*S3Storage, error) {
 	// 创建 AWS 配置
-	awsCfg, err := config.LoadDefaultConfig(context.TODO(),
+	awsCfg, err := config.LoadDefaultConfig(context.Background(),
 		config.WithRegion(cfg.Region),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(
 			cfg.AccessKey,
@@ -78,14 +77,20 @@ func (s *S3Storage) Upload(file *multipart.FileHeader, path string) (string, err
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 S3
-	_, err = s.client.PutObject(context.TODO(), &s3.PutObjectInput{
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	ct := file.Header.Get("Content-Type")
+	if ct == "" {
+		ct = contentTypeForPath(key)
+	}
+	_, err = s.client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
 		Key:         aws.String(key),
 		Body:        bytes.NewReader(data),
-		ContentType: aws.String(file.Header.Get("Content-Type")),
+		ContentType: aws.String(ct),
 	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 S3 失败: %w", err)
@@ -97,13 +102,16 @@ func (s *S3Storage) Upload(file *multipart.FileHeader, path string) (string, err
 // UploadBytes 上传字节数据
 func (s *S3Storage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 S3
-	_, err := s.client.PutObject(context.TODO(), &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
-		Body:   bytes.NewReader(data),
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	_, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(key),
+		Body:        bytes.NewReader(data),
+		ContentType: aws.String(contentTypeForPath(key)),
 	})
 	if err != nil {
 		return "", fmt.Errorf("上传到 S3 失败: %w", err)
@@ -114,7 +122,9 @@ func (s *S3Storage) UploadBytes(data []byte, filename string, path string) (stri
 
 // Delete 删除文件
 func (s *S3Storage) Delete(path string) error {
-	_, err := s.client.DeleteObject(context.TODO(), &s3.DeleteObjectInput{
+	ctx, cancel := probeCtx()
+	defer cancel()
+	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(path),
 	})
@@ -131,19 +141,26 @@ func (s *S3Storage) GetURL(path string) string {
 
 // Exists 检查文件是否存在
 func (s *S3Storage) Exists(path string) (bool, error) {
-	_, err := s.client.HeadObject(context.TODO(), &s3.HeadObjectInput{
+	ctx, cancel := probeCtx()
+	defer cancel()
+	_, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(path),
 	})
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
 
 // GetSize 获取文件大小
 func (s *S3Storage) GetSize(path string) (int64, error) {
-	output, err := s.client.HeadObject(context.TODO(), &s3.HeadObjectInput{
+	ctx, cancel := probeCtx()
+	defer cancel()
+	output, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(path),
 	})
@@ -152,3 +169,6 @@ func (s *S3Storage) GetSize(path string) (int64, error) {
 	}
 	return *output.ContentLength, nil
 }
+
+// Close S3 客户端无长连接需释放
+func (s *S3Storage) Close() error { return nil }

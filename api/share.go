@@ -49,6 +49,16 @@ func CreateShare(c *gin.Context) {
 		return
 	}
 
+	// 参数校验：防负数/溢出（ExpiresIn 极大值乘法溢出、负 MaxViews 等于不限）
+	if err := model.ValidateShareParams(requestData.ExpiresIn, requestData.MaxViews); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+		return
+	}
+	if len(requestData.Password) > utils.MaxPasswordBytes {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": "分享密码过长"})
+		return
+	}
+
 	// 获取图片信息
 	image, err := model.GetImageByID(model.DB, requestData.ImageID)
 	if err != nil {
@@ -92,11 +102,11 @@ func CreateShare(c *gin.Context) {
 		hashedPassword = hash
 	}
 
-	// 处理过期时间
-	var expiresAt *time.Time
-	if requestData.ExpiresIn > 0 {
-		expiry := time.Now().Add(time.Duration(requestData.ExpiresIn) * time.Hour)
-		expiresAt = &expiry
+	// 处理过期时间（0 表示永不过期）
+	expiresAt, err := model.ShareExpiry(requestData.ExpiresIn)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+		return
 	}
 
 	// 创建分享记录
@@ -134,6 +144,20 @@ func CreateShare(c *gin.Context) {
 	})
 }
 
+// shareInvalidMessage 区分分享不可用的原因文案
+func shareInvalidMessage(share *model.Share) string {
+	if share.ExpiresAt != nil && !share.ExpiresAt.After(time.Now()) {
+		return "分享已过期"
+	}
+	if !share.IsActive {
+		return "分享已失效"
+	}
+	if share.MaxViews > 0 && share.ViewCount >= share.MaxViews {
+		return "分享已达查看上限"
+	}
+	return "分享已过期或已失效"
+}
+
 // GetShare 获取分享信息（需要密码验证）
 func GetShare(c *gin.Context) {
 	// 获取分享码
@@ -149,11 +173,11 @@ func GetShare(c *gin.Context) {
 		return
 	}
 
-	// 检查分享是否有效
+	// 检查分享是否有效（预检；最终以密码校验后的原子 Claim 为准）
 	if !share.IsValid() {
 		c.JSON(http.StatusGone, gin.H{
 			"status":  false,
-			"message": "分享已过期或已失效",
+			"message": shareInvalidMessage(share),
 		})
 		return
 	}
@@ -175,14 +199,21 @@ func GetShare(c *gin.Context) {
 			return
 		}
 
-		// 验证密码
+		// 失败限流：同 IP+分享码 5 分钟失败 5 次锁定，防在线爆破
+		if locked, retry := utils.CheckAuthRateLimit(c.ClientIP(), "share:"+shareCode); locked {
+			c.Header("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+			c.JSON(http.StatusTooManyRequests, gin.H{"status": false, "message": "密码尝试次数过多，请稍后再试"})
+			return
+		}
 		if !utils.CheckPassword(share.Password, requestData.Password) {
+			utils.RecordAuthFailure(c.ClientIP(), "share:"+shareCode)
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"status":  false,
 				"message": "密码错误",
 			})
 			return
 		}
+		utils.RecordAuthSuccess(c.ClientIP(), "share:"+shareCode)
 	}
 
 	// 获取图片信息
@@ -194,9 +225,6 @@ func GetShare(c *gin.Context) {
 		})
 		return
 	}
-
-	// 增加查看次数
-	model.IncrementShareViewCount(model.DB, share.ID)
 
 	strategy, err := model.GetStrategyForStoredImage(model.DB, image.StrategyID)
 	if err != nil {
@@ -216,8 +244,40 @@ func GetShare(c *gin.Context) {
 		return
 	}
 
+	// 原子占用一次查看名额：放在密码校验与图片/策略解析全部成功之后，
+	// 密码错误、图片不存在等失败路径不消耗次数；并发下不会超 MaxViews。
+	claimed, err := model.ClaimShareView(model.DB, share.ID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"status":  false,
+			"message": "获取分享失败",
+		})
+		return
+	}
+	if !claimed {
+		// 重读最新状态区分拒绝原因（已过期/已失效/已达上限）
+		msg := "分享已过期或已达查看上限"
+		if latest, err := model.GetShareByID(model.DB, share.ID); err == nil {
+			msg = shareInvalidMessage(latest)
+		}
+		c.JSON(http.StatusGone, gin.H{
+			"status":  false,
+			"message": msg,
+		})
+		return
+	}
+
 	pathname := normalizePathnameForLinks(image.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, image.OriginName, utilsConfig)
+	// 私有图本地直链需签名（有效期取分享剩余与 24h 的较小者），
+	// 否则分享页 <img> 无 Authorization 头会被静态接口拒绝；远程存储不变。
+	ttl := 24 * time.Hour
+	if share.ExpiresAt != nil {
+		if remain := time.Until(*share.ExpiresAt); remain < ttl {
+			ttl = remain
+		}
+	}
+	links = signPrivateLinks(links, pathname, image.OriginName, utilsConfig, strategyIsLocal(strategy), image.Permissions, ttl)
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":  true,
@@ -263,12 +323,24 @@ func GetMyShares(c *gin.Context) {
 		return
 	}
 
-	// 构建响应数据
-	var shareList []gin.H
+	// 批量查图片，避免逐分享查询（N+1）
+	imageIDs := make([]uint, 0, len(shares))
 	for _, share := range shares {
-		// 获取图片信息
-		image, err := model.GetImageByID(model.DB, share.ImageID)
-		if err != nil {
+		imageIDs = append(imageIDs, share.ImageID)
+	}
+	var images []model.Images
+	if len(imageIDs) > 0 {
+		model.DB.Where("id IN ?", imageIDs).Find(&images)
+	}
+	imageByID := make(map[uint]*model.Images, len(images))
+	for i := range images {
+		imageByID[images[i].ID] = &images[i]
+	}
+
+	shareList := make([]gin.H, 0, len(shares))
+	for _, share := range shares {
+		image, ok := imageByID[share.ImageID]
+		if !ok {
 			continue
 		}
 

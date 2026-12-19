@@ -3,6 +3,7 @@ package api
 import (
 	"Slink/cache"
 	"Slink/model"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -26,8 +27,27 @@ func GetInitStatus(c *gin.Context) {
 	})
 }
 
+// rejectIfInitialized 初始化完成后关闭 setup/test 接口，
+// 防止未登录者用 test-db/test-redis 做内网探测或重跑向导抢注。
+// 返回 true 表示已拦截。
+func rejectIfInitialized(c *gin.Context) bool {
+	status, err := model.CheckInitStatus()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "初始化状态检查失败"})
+		return true
+	}
+	if status.IsInitialized {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+		return true
+	}
+	return false
+}
+
 // PerformSetup 执行初始化设置
 func PerformSetup(c *gin.Context) {
+	if rejectIfInitialized(c) {
+		return
+	}
 	var req model.SetupRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -39,6 +59,10 @@ func PerformSetup(c *gin.Context) {
 
 	// 执行初始化
 	if err := model.PerformInitialSetup(&req); err != nil {
+		if errors.Is(err, model.ErrAlreadyInitialized) {
+			c.JSON(http.StatusForbidden, gin.H{"code": 403, "msg": "系统已经初始化，初始化接口已关闭"})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"code": 500,
 			"msg":  "初始化失败: " + err.Error(),
@@ -57,6 +81,9 @@ func PerformSetup(c *gin.Context) {
 
 // TestDatabaseConnection 测试数据库连接
 func TestDatabaseConnection(c *gin.Context) {
+	if rejectIfInitialized(c) {
+		return
+	}
 	var config model.DBConfig
 	if err := c.ShouldBindJSON(&config); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
@@ -89,6 +116,9 @@ func TestDatabaseConnection(c *gin.Context) {
 
 // TestRedisConnection 测试Redis连接
 func TestRedisConnection(c *gin.Context) {
+	if rejectIfInitialized(c) {
+		return
+	}
 	var req struct {
 		Host     string `json:"host"`
 		Port     int    `json:"port"`

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
-	"path/filepath"
 
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
 )
@@ -21,7 +20,7 @@ type OSSStorage struct {
 // NewOSSStorage 创建 OSS 存储实例
 func NewOSSStorage(cfg *Config) (*OSSStorage, error) {
 	// 创建 OSS 客户端
-	client, err := oss.New(cfg.Endpoint, cfg.AccessKey, cfg.SecretKey)
+	client, err := oss.New(cfg.Endpoint, cfg.AccessKey, cfg.SecretKey, oss.Timeout(10, 120))
 	if err != nil {
 		return nil, fmt.Errorf("创建 OSS 客户端失败: %w", err)
 	}
@@ -61,10 +60,10 @@ func (s *OSSStorage) Upload(file *multipart.FileHeader, path string) (string, er
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 OSS
-	err = s.bucket.PutObject(key, bytes.NewReader(data))
+	err = s.bucket.PutObject(key, bytes.NewReader(data), oss.ContentType(contentTypeForPath(key)))
 	if err != nil {
 		return "", fmt.Errorf("上传到 OSS 失败: %w", err)
 	}
@@ -75,10 +74,10 @@ func (s *OSSStorage) Upload(file *multipart.FileHeader, path string) (string, er
 // UploadBytes 上传字节数据
 func (s *OSSStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 上传到 OSS
-	err := s.bucket.PutObject(key, bytes.NewReader(data))
+	err := s.bucket.PutObject(key, bytes.NewReader(data), oss.ContentType(contentTypeForPath(key)))
 	if err != nil {
 		return "", fmt.Errorf("上传到 OSS 失败: %w", err)
 	}
@@ -125,3 +124,6 @@ func (s *OSSStorage) GetSize(path string) (int64, error) {
 	fmt.Sscanf(contentLength, "%d", &size)
 	return size, nil
 }
+
+// Close OSS 客户端无长连接需释放
+func (s *OSSStorage) Close() error { return nil }

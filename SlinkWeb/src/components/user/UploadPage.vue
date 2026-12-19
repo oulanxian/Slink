@@ -10,6 +10,9 @@
           <p class="text-neutral-600 text-sm">
             最大可上传 {{ maxFileSize }} 的图片，上传队列最多 {{ maxQueueSize }} 张，本站已托管 {{ totalImages }} 张图片。
           </p>
+          <p v-if="watermarkEnabled" class="text-amber-600 text-xs mt-1">
+            <i class="fa fa-tint mr-1"></i>上传策略已启用水印，上传时将按策略叠加水印（可在队列上方关闭；GIF 仅处理首帧、WebP 会转为 PNG）。
+          </p>
         </div>
         <div class="header-right">
           <div class="strategy-selector">
@@ -41,13 +44,13 @@
         @click="triggerFileInput"
       >
         <div class="upload-icon">
-          <i class="fa fa-cloud-upload-alt text-5xl text-neutral-300"></i>
+          <i class="fa fa-cloud-upload text-5xl text-neutral-300"></i>
         </div>
         <h3 class="text-lg font-medium text-neutral-700 mb-2">
           拖拽文件到这里，支持多文件同时上传
         </h3>
         <p class="text-neutral-500 text-sm">
-          点击上面的图标上传全部已选择文件
+          点击选择文件，或将图片拖到此处
         </p>
         <input 
           ref="fileInput"
@@ -55,7 +58,7 @@
           multiple 
           class="hidden" 
           @change="handleFileSelect"
-          accept="image/*"
+          :accept="acceptAttr"
         />
       </div>
 
@@ -91,6 +94,15 @@
 
              <!-- 上传进度状态栏 -->
                <div v-if="uploadQueue.length > 0" class="upload-queue">
+          <div class="queue-toolbar">
+            <span class="queue-count">队列 {{ uploadQueue.length }} 张 · 等待 {{ waitingCount }} 张</span>
+            <label v-if="watermarkEnabled" class="watermark-toggle" title="按上传策略的水印配置在浏览器端叠加水印后再上传">
+              <input type="checkbox" v-model="applyWatermark" /> 应用水印
+            </label>
+            <button type="button" class="upload-all-btn" :disabled="waitingCount === 0" @click="uploadAll">
+              <i class="fa fa-upload mr-1"></i>全部上传
+            </button>
+          </div>
           <div class="queue-list">
                                     <div 
                v-for="item in uploadQueue" 
@@ -146,7 +158,7 @@
                       <span class="btn-text">重试</span>
                     </button>
                     <button
-                        v-if="item.status === 'error' || item.status === 'success'"
+                        v-if="item.status === 'error' || item.status"
                         class="action-btn cancel-btn"
                         @click="removeFromQueue(item)"
                     >
@@ -219,7 +231,7 @@
         <ul class="space-y-2 text-neutral-600 text-xs">
           <li class="flex items-start">
             <i class="fa fa-check-circle text-green-500 mt-0.5 mr-2"></i>
-            <span>支持 JPG、PNG、GIF、WebP、SVG 等常见图片格式</span>
+            <span>支持格式：{{ acceptedSuffixesText }}</span>
           </li>
           <li class="flex items-start">
             <i class="fa fa-clock-o text-orange-500 mt-0.5 mr-2"></i>
@@ -236,25 +248,23 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { userAPI, imageAPI } from '../../api'
 import { useMessage } from '../../composables/useMessage'
 import { usePendingUploadStore } from '../../stores/pending-upload'
+import { watermarkedFileFromPolicy, type GroupPolicyLike } from '../../utils/watermarkCanvas'
 
-const { toast, confirm } = useMessage()
+const { toast } = useMessage()
 const pendingUploadStore = usePendingUploadStore()
 
-// 响应式数据
 const isDragOver = ref(false)
+let dragCounter = 0
 const uploadArea = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
-const linkInput = ref<HTMLInputElement>()
 
-// URL 上传
 const urlInput = ref('')
 const isUrlUploading = ref(false)
 
-// 用户配置
 const userConfig = ref({
   default_permission: 0,
   default_strategy: 1,
@@ -262,12 +272,38 @@ const userConfig = ref({
   pasted_action: 1
 })
 
-// 存储策略
 const availableStrategies = ref<Array<{id: number, name: string, introduction: string}>>([])
 const selectedStrategy = ref<number>(1)
 
-// 上传队列
-const uploadQueue = ref<Array<{
+// 上传策略（/api/image/config）：大小/后缀/并发/水印均以服务端为准
+interface UploadPolicy extends GroupPolicyLike {
+  maximum_file_size?: number // KB
+  concurrent_upload_num?: number
+  accepted_file_suffixes?: string[]
+}
+const policy = ref<UploadPolicy | null>(null)
+const applyWatermark = ref(true)
+const watermarkEnabled = computed(() => !!policy.value?.is_enable_watermark)
+const maxFileBytes = computed(() => {
+  const kb = Number(policy.value?.maximum_file_size) || 0
+  return kb > 0 ? kb * 1024 : 0 // 0 = 不限制（以服务端校验为准）
+})
+const maxFileSize = computed(() => (maxFileBytes.value > 0 ? formatFileSize(maxFileBytes.value) : '不限'))
+const acceptedSuffixes = computed(() =>
+  (policy.value?.accepted_file_suffixes?.length
+    ? policy.value.accepted_file_suffixes
+    : ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp']
+  ).map((x) => String(x).toLowerCase().replace(/^\./, ''))
+)
+const acceptedSuffixesText = computed(() => acceptedSuffixes.value.map((x) => x.toUpperCase()).join('、'))
+const acceptAttr = computed(() => acceptedSuffixes.value.map((x) => `.${x}`).join(','))
+const maxQueueSize = 50
+const maxConcurrent = computed(() => {
+  const n = Number(policy.value?.concurrent_upload_num) || 3
+  return Math.min(5, Math.max(1, n))
+})
+
+interface QueueItem {
   id: string
   file: File
   preview: string | null
@@ -275,12 +311,12 @@ const uploadQueue = ref<Array<{
   progress: number
   result?: any
   error?: string
-}>>([])
-
-// 已上传图片
+  controller?: AbortController
+}
+const uploadQueue = ref<QueueItem[]>([])
 const uploadedImages = ref<any[]>([])
+const waitingCount = computed(() => uploadQueue.value.filter((i) => i.status === 'waiting').length)
 
-// 链接生成
 const activeTab = ref('url')
 const linkTabs = [
   { key: 'url', label: 'URL' },
@@ -291,322 +327,310 @@ const linkTabs = [
   { key: 'thumbnail', label: 'Thumbnail url' }
 ]
 
-// 配置数据
-const maxFileSize = '14.77 MB'
-const maxQueueSize = 10
 const totalImages = ref(0)
 
-// 页面初始化
 onMounted(async () => {
-  await loadUserConfig()
-  await loadStrategies()
-  await loadTotalImages()
-
+  await Promise.all([loadUserConfigAndStrategies(), loadPolicy(), loadTotalImages()])
   const fromHome = pendingUploadStore.takeFiles()
-  if (fromHome.length) {
-    const space = Math.max(0, maxQueueSize - uploadQueue.value.length)
-    addFilesToQueue(fromHome.slice(0, space))
-    if (fromHome.length > space) {
-      toast.warning(`上传队列最多 ${maxQueueSize} 张，已从首页带入前 ${space} 张`)
-    }
-  }
-
-  // 添加粘贴事件监听器
+  if (fromHome.length) addFilesToQueue(fromHome)
   document.addEventListener('paste', handlePaste)
 })
 
-// 组件卸载时移除事件监听器
 onUnmounted(() => {
   document.removeEventListener('paste', handlePaste)
+  for (const item of uploadQueue.value) {
+    item.controller?.abort()
+    if (item.preview) URL.revokeObjectURL(item.preview)
+  }
 })
 
-// 加载用户配置
-const loadUserConfig = async () => {
+const loadUserConfigAndStrategies = async () => {
   try {
     const response = await userAPI.getUserInfo()
-    console.log('用户信息API响应:', response)
-    if (response.data && response.data.status) {
+    if (response.data?.status) {
       const data = response.data.data
       if (data.config) {
         userConfig.value = data.config
-        // 设置默认选中的策略
         selectedStrategy.value = data.config.default_strategy || 1
-        console.log('用户配置:', userConfig.value)
-        console.log('默认策略ID:', selectedStrategy.value)
       }
-    }
-  } catch (error) {
-    console.error('加载用户配置失败:', error)
-  }
-}
-
-// 加载存储策略列表
-const loadStrategies = async () => {
-  try {
-    const response = await userAPI.getUserInfo()
-    console.log('加载策略API响应:', response)
-    if (response.data && response.data.status) {
-      const data = response.data.data
-      if (data.strategies && Array.isArray(data.strategies)) {
+      if (Array.isArray(data.strategies)) {
         availableStrategies.value = data.strategies.map((s: any) => ({
           id: s.id,
           name: s.name,
           introduction: s.introduction || ''
         }))
-        console.log('可用策略列表:', availableStrategies.value)
       }
     }
-  } catch (error) {
-    console.error('加载存储策略失败:', error)
+  } catch {
+    toast.warning('加载用户配置失败，将使用默认策略')
   }
 }
 
-// 处理策略变化
-const handleStrategyChange = () => {
-  console.log('切换存储策略:', selectedStrategy.value)
-  const strategy = availableStrategies.value.find(s => s.id === selectedStrategy.value)
-  if (strategy) {
-    console.log('当前选中策略:', strategy.name)
+const loadPolicy = async () => {
+  try {
+    const res = await imageAPI.getUploadGroupConfig()
+    if (res.data?.status && res.data.data) policy.value = res.data.data as UploadPolicy
+  } catch {
+    // 策略读不到时用内置默认值，服务端仍会做最终校验
   }
 }
 
-// 加载总图片数
+const handleStrategyChange = () => {}
+
 const loadTotalImages = async () => {
   try {
     const response = await userAPI.getDashboardData()
-    if (response.data?.status === 'success' && response.data.data?.dashboard) {
+    if (response.data?.status && response.data.data?.dashboard) {
       totalImages.value = Number(response.data.data.dashboard.image_count) || 0
     }
-  } catch (e) {
-    console.error('加载图片统计失败:', e)
+  } catch {
     totalImages.value = 0
   }
 }
 
-// 拖拽事件处理
 const handleDragEnter = (e: DragEvent) => {
   e.preventDefault()
+  dragCounter++
   isDragOver.value = true
 }
-
 const handleDragOver = (e: DragEvent) => {
   e.preventDefault()
   isDragOver.value = true
 }
-
 const handleDragLeave = (e: DragEvent) => {
   e.preventDefault()
-  isDragOver.value = false
+  dragCounter = Math.max(0, dragCounter - 1)
+  if (dragCounter === 0) isDragOver.value = false
 }
-
 const handleDrop = (e: DragEvent) => {
   e.preventDefault()
+  dragCounter = 0
   isDragOver.value = false
-  
   const files = e.dataTransfer?.files
-  if (files && files.length > 0) {
-    addFilesToQueue(Array.from(files))
-  }
+  if (files?.length) addFilesToQueue(Array.from(files))
+  else toast.warning('没有可上传的文件（拖拽文件夹不受支持）')
 }
 
-// 文件选择处理
-const triggerFileInput = () => {
-  fileInput.value?.click()
-}
+const triggerFileInput = () => fileInput.value?.click()
 
 const handleFileSelect = (event: Event) => {
   const target = event.target as HTMLInputElement
-  if (target.files && target.files.length > 0) {
-    addFilesToQueue(Array.from(target.files))
-  }
-  // 清空 value，否则失败后重新选择同一个文件不会触发 change
+  if (target.files?.length) addFilesToQueue(Array.from(target.files))
   target.value = ''
 }
 
-// 处理粘贴事件
 const handlePaste = (event: ClipboardEvent) => {
   const items = event.clipboardData?.items
   if (!items) return
-  
   const files: File[] = []
-  
   for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    if (item.type.startsWith('image/')) {
-      const file = item.getAsFile()
-      if (file) {
-        files.push(file)
-      }
+    if (items[i].type.startsWith('image/')) {
+      const file = items[i].getAsFile()
+      if (file) files.push(file)
     }
   }
-  
-  if (files.length > 0) {
-    addFilesToQueue(files)
-    
-    // 根据pasted_action配置决定是否自动上传
-    if (userConfig.value.pasted_action === 1) {
-      // 立即上传粘贴的图片
-      uploadQueue.value.forEach(item => {
-        if (item.status === 'waiting' && files.some(f => f.name === item.file.name)) {
-          uploadFile(item)
-        }
-      })
+  if (!files.length) return
+  // 按本次新增的 item id 自动上传，避免同名 image.png 误传队列里的旧文件
+  const addedIds = addFilesToQueue(files)
+  if (userConfig.value.pasted_action === 1) {
+    for (const item of uploadQueue.value) {
+      if (addedIds.includes(item.id) && item.status === 'waiting') void uploadFile(item)
     }
   }
 }
 
-// 处理 URL 上传
 const handleUrlUpload = async () => {
   if (!urlInput.value || isUrlUploading.value) return
-
-  // 验证 URL 格式
   try {
     new URL(urlInput.value)
-  } catch (error) {
+  } catch {
     toast.warning('请输入有效的 URL 地址')
     return
   }
-
   isUrlUploading.value = true
-
   try {
-    console.log('从URL上传图片，使用策略ID:', selectedStrategy.value)
-
     const response = await imageAPI.uploadFromUrl({
       url: urlInput.value,
       strategy_id: selectedStrategy.value
     })
-
     if (response.data.status) {
-      // 上传成功，添加到已上传列表
       uploadedImages.value.unshift(response.data.data)
-
-      // 清空输入框
       urlInput.value = ''
-
       toast.success('从 URL 上传成功！')
     } else {
       toast.error(`上传失败：${response.data.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('URL 上传失败:', error)
-    toast.error(`上传失败：${error.response?.data?.error || error.message || '网络错误'}`)
+    toast.error(`上传失败：${error.response?.data?.error || error.response?.data?.message || error.message || '网络错误'}`)
   } finally {
     isUrlUploading.value = false
   }
 }
 
-// 添加文件到队列
-const addFilesToQueue = (files: File[]) => {
-  files.forEach(file => {
-    if (file.type.startsWith('image/')) {
-      const id = Date.now() + Math.random().toString(36).substr(2, 9)
-      const preview = userConfig.value.is_auto_clear_preview === 0 ? URL.createObjectURL(file) : null
-      
-      uploadQueue.value.push({
-        id,
-        file,
-        preview,
-        status: 'waiting',
-        progress: 0
-      })
+/** 校验并入队，返回本次新增的 item id；被拒文件逐个说明原因，不静默丢弃 */
+const addFilesToQueue = (files: File[]): string[] => {
+  const addedIds: string[] = []
+  const rejected: string[] = []
+  for (const file of files) {
+    const ext = (file.name.split('.').pop() || '').toLowerCase()
+    if (!file.type.startsWith('image/') && !acceptedSuffixes.value.includes(ext)) {
+      rejected.push(`${file.name}（不是图片）`)
+      continue
     }
-  })
-  
-  // 不自动上传，让用户手动选择
+    if (ext && !acceptedSuffixes.value.includes(ext)) {
+      rejected.push(`${file.name}（不支持 .${ext}，支持 ${acceptedSuffixesText.value}）`)
+      continue
+    }
+    if (maxFileBytes.value > 0 && file.size > maxFileBytes.value) {
+      rejected.push(`${file.name}（${formatFileSize(file.size)}，超过上限 ${maxFileSize.value}）`)
+      continue
+    }
+    if (uploadQueue.value.length >= maxQueueSize) {
+      rejected.push(`${file.name}（队列已满，最多 ${maxQueueSize} 张）`)
+      continue
+    }
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
+    uploadQueue.value.push({
+      id,
+      file,
+      preview: URL.createObjectURL(file),
+      status: 'waiting',
+      progress: 0
+    })
+    addedIds.push(id)
+  }
+  if (rejected.length) {
+    toast.warning(`已跳过 ${rejected.length} 个文件：${rejected.slice(0, 3).join('；')}${rejected.length > 3 ? '…' : ''}`)
+  }
+  return addedIds
 }
 
-// 上传文件
-const uploadFile = async (item: any) => {
+// 并发信号量：同时上传不超过 maxConcurrent（策略值，封顶 5）
+let activeUploads = 0
+const slotWaiters: Array<() => void> = []
+function acquireSlot(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'))
+  if (activeUploads < maxConcurrent.value) {
+    activeUploads++
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      const i = slotWaiters.indexOf(waiter)
+      if (i >= 0) slotWaiters.splice(i, 1)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const waiter = () => {
+      signal.removeEventListener('abort', onAbort)
+      activeUploads++
+      resolve()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    slotWaiters.push(waiter)
+  })
+}
+function releaseSlot() {
+  activeUploads = Math.max(0, activeUploads - 1)
+  slotWaiters.shift()?.()
+}
+
+const uploadFile = async (item: QueueItem) => {
   if (item.status !== 'waiting') return
-
-  item.status = 'uploading'
+  const controller = new AbortController()
+  item.controller = controller
   item.progress = 0
-
+  let slotHeld = false
   try {
-    // 创建FormData并添加策略ID
-    const formData = new FormData()
-    formData.append('image', item.file)
-    formData.append('strategy_id', selectedStrategy.value.toString())
+    await acquireSlot(controller.signal)
+    slotHeld = true
+    if (controller.signal.aborted) return
+    item.status = 'uploading'
 
-    console.log('上传图片，使用策略ID:', selectedStrategy.value)
+    let fileToUpload = item.file
+    if (watermarkEnabled.value && applyWatermark.value && policy.value) {
+      // 水印失败要明确报错，不能静默上传原图冒充已加水印
+      fileToUpload = await watermarkedFileFromPolicy(item.file, policy.value)
+      if (maxFileBytes.value > 0 && fileToUpload.size > maxFileBytes.value) {
+        throw new Error(`加水印后 ${formatFileSize(fileToUpload.size)}，超过上限 ${maxFileSize.value}（WebP/GIF 转 PNG 会变大）`)
+      }
+    }
 
-    const response = await imageAPI.uploadImage(item.file, (progress) => {
-      item.progress = progress
-    }, selectedStrategy.value)
-
+    const response = await imageAPI.uploadImage(
+      fileToUpload,
+      (progress) => { item.progress = progress },
+      selectedStrategy.value,
+      controller.signal
+    )
+    if (!uploadQueue.value.some((i) => i.id === item.id)) return // 已被移除/取消
     if (response.data.status) {
       item.status = 'success'
       item.result = response.data.data
       uploadedImages.value.push(response.data.data)
-
-      // 显示成功提示
-      showSuccessMessage(`图片 "${response.data.data.origin_name}" 上传成功！`)
-
-      // 清除预览
-      if (item.preview) {
+      toast.success(`图片 "${response.data.data.origin_name}" 上传成功！`)
+      if (userConfig.value.is_auto_clear_preview === 1 && item.preview) {
         URL.revokeObjectURL(item.preview)
         item.preview = null
       }
     } else {
       item.status = 'error'
       item.error = response.data.message || '上传失败'
-      showErrorMessage(item.error)
+      toast.error(item.error)
     }
   } catch (error: any) {
+    if (error?.name === 'AbortError' || error?.code === 'ERR_CANCELED' || controller.signal.aborted) {
+      // 用户取消：不报错、不入库
+      if (uploadQueue.value.some((i) => i.id === item.id)) {
+        item.status = 'waiting'
+        item.progress = 0
+      }
+      return
+    }
     item.status = 'error'
-    // 优先展示后端返回的具体原因（超限/类型不支持等）
-    item.error = error.response?.data?.error || error.response?.data?.message || '上传失败，请重试'
-    showErrorMessage(item.error)
-    console.error('上传失败:', error)
+    item.error = error.response?.data?.error || error.response?.data?.message || error.message || '上传失败，请重试'
+    toast.error(item.error)
+  } finally {
+    if (slotHeld) releaseSlot()
+    if (item.controller === controller) item.controller = undefined
   }
 }
 
-// 重试上传：先复位为等待状态再重新走上传流程（uploadFile 只接受 waiting 状态）
-const retryUpload = (item: any) => {
+const uploadAll = () => {
+  const waiting = uploadQueue.value.filter((i) => i.status === 'waiting')
+  if (!waiting.length) return
+  for (const item of waiting) void uploadFile(item)
+}
+
+const retryUpload = (item: QueueItem) => {
   if (item.status !== 'error') return
   item.error = undefined
   item.progress = 0
   item.status = 'waiting'
-  uploadFile(item)
+  void uploadFile(item)
 }
 
-// 从队列移除
-const removeFromQueue = (item: any) => {
-  const index = uploadQueue.value.findIndex(i => i.id === item.id)
-  if (index > -1) {
-    if (item.preview) {
-      URL.revokeObjectURL(item.preview)
-    }
-    uploadQueue.value.splice(index, 1)
-  }
+const removeFromQueue = (item: QueueItem) => {
+  const index = uploadQueue.value.findIndex((i) => i.id === item.id)
+  if (index < 0) return
+  item.controller?.abort() // 真取消进行中的上传
+  if (item.preview) URL.revokeObjectURL(item.preview)
+  uploadQueue.value.splice(index, 1)
 }
 
-// 格式化文件大小
 const formatFileSize = (bytes: number) => {
-  if (bytes === 0) return '0 Bytes'
+  if (!bytes) return '0 Bytes'
   const k = 1024
   const sizes = ['Bytes', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)))
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
 }
 
-// 格式化MB大小
 const formatMBSize = (mb: number) => {
-  if (mb < 1) {
-    return (mb * 1024).toFixed(2) + ' KB'
-  }
+  if (mb < 1) return (mb * 1024).toFixed(2) + ' KB'
   return mb.toFixed(2) + ' MB'
 }
 
-// 修复URL中的反斜杠问题
-const fixImageUrl = (url: string): string => {
-  if (!url) return ''
-  // 将反斜杠替换为正斜杠，确保URL格式正确
-  return url.replace(/\\/g, '/')
-}
+const fixImageUrl = (url?: string): string => (url ? url.replace(/\\/g, '/') : '')
 
-// 获取状态样式
 const getStatusClass = (status: string) => {
   switch (status) {
     case 'success': return 'status-success'
@@ -616,7 +640,6 @@ const getStatusClass = (status: string) => {
   }
 }
 
-// 获取状态文本
 const getStatusText = (status: string) => {
   switch (status) {
     case 'success': return '上传成功'
@@ -626,142 +649,58 @@ const getStatusText = (status: string) => {
   }
 }
 
-
-
-// 获取图片链接
-const getImageLink = (image: any, index: number) => {
-  // 使用API返回的links对象
-  if (image.links) {
-    switch (activeTab.value) {
-      case 'html':
-        return fixImageUrl(image.links.html || '')
-      case 'bbcode':
-        return fixImageUrl(image.links.bbcode || '')
-      case 'markdown':
-        return fixImageUrl(image.links.markdown || '')
-      case 'markdown-link':
-        return fixImageUrl(image.links.markdown_with_link || '')
-      case 'thumbnail':
-        return fixImageUrl(image.links.thumbnail_url || '')
-      default:
-        return fixImageUrl(image.links.url || '')
-    }
+// 链接生成：文件名/URL 一律转义，避免引号、括号等注入 HTML/Markdown
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const escapeMarkdownText = (s: string) => s.replace(/([\\[\]])/g, '\\$1')
+const encodeUrl = (u: string) => {
+  try {
+    return encodeURI(u)
+  } catch {
+    return u
   }
-  
-  // 降级处理，如果没有links对象
-  const url = fixImageUrl(image.links?.url || image.url || '')
-  const originalName = image.origin_name || image.original_name || 'image'
-  
+}
+
+const getImageLink = (image: any, _index?: number) => {
+  const url = encodeUrl(fixImageUrl(image.links?.url || image.url || ''))
+  const name = String(image.origin_name || image.original_name || 'image')
   switch (activeTab.value) {
     case 'html':
-      return `<img src="${url}" alt="${originalName}" title="${originalName}" />`
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" title="${escapeHtml(name)}" />`
     case 'bbcode':
       return `[img]${url}[/img]`
     case 'markdown':
-      return `![${originalName}](${url})`
+      return `![${escapeMarkdownText(name)}](${url})`
     case 'markdown-link':
-      return `[![${originalName}](${url})](${url})`
+      return `[![${escapeMarkdownText(name)}](${url})](${url})`
     case 'thumbnail':
-      return fixImageUrl(image.links?.thumbnail_url || url)
+      // 后端可能不再提供 thumbnail_url，缺失时回退原图链接
+      return encodeUrl(fixImageUrl(image.links?.thumbnail_url || url))
     default:
       return url
   }
 }
 
-// 获取当前链接
-const getCurrentLink = () => {
-  if (uploadedImages.value.length === 0) return ''
-  
-  const image = uploadedImages.value[uploadedImages.value.length - 1]
-  
-  // 使用API返回的links对象
-  if (image.links) {
-    switch (activeTab.value) {
-      case 'html':
-        return fixImageUrl(image.links.html || '')
-      case 'bbcode':
-        return fixImageUrl(image.links.bbcode || '')
-      case 'markdown':
-        return fixImageUrl(image.links.markdown || '')
-      case 'markdown-link':
-        return fixImageUrl(image.links.markdown_with_link || '')
-      case 'thumbnail':
-        return fixImageUrl(image.links.thumbnail_url || '')
-      default:
-        return fixImageUrl(image.links.url || '')
-    }
-  }
-  
-  // 降级处理，如果没有links对象
-  const url = fixImageUrl(image.links?.url || image.url || '')
-  const originalName = image.origin_name || image.original_name || 'image'
-  
-  switch (activeTab.value) {
-    case 'html':
-      return `<img src="${url}" alt="${originalName}" title="${originalName}" />`
-    case 'bbcode':
-      return `[img]${url}[/img]`
-    case 'markdown':
-      return `![${originalName}](${url})`
-    case 'markdown-link':
-      return `[![${originalName}](${url})](${url})`
-    case 'thumbnail':
-      return fixImageUrl(image.links?.thumbnail_url || url)
-    default:
-      return url
-  }
-}
-
-// 显示成功消息
-const showSuccessMessage = (message: string) => {
-  toast.success(message)
-}
-
-// 显示错误消息
-const showErrorMessage = (message: string) => {
-  toast.error(message)
-}
-
-
-
-// 复制图片链接
 const copyImageLink = async (index: number) => {
   const image = uploadedImages.value[index]
   if (!image) return
-  
   const link = getImageLink(image, index)
-  if (link) {
-    try {
-      await navigator.clipboard.writeText(link)
-      showSuccessMessage(`图片 "${image.origin_name}" 的链接已复制到剪贴板！`)
-    } catch (error) {
-      // 降级方案
-      const linkInput = document.querySelector(`[ref="linkInput${index}"]`) as HTMLInputElement
-      if (linkInput) {
-        linkInput.select()
-        document.execCommand('copy')
-        showSuccessMessage(`图片 "${image.origin_name}" 的链接已复制到剪贴板！`)
-      }
-    }
-  }
-}
-
-// 复制链接
-const copyLink = async () => {
-  const link = getCurrentLink()
-  if (link) {
-    try {
-      await navigator.clipboard.writeText(link)
-      showSuccessMessage('链接已复制到剪贴板！')
-    } catch (error) {
-      // 降级方案
-      linkInput.value?.select()
+  try {
+    await navigator.clipboard.writeText(link)
+    toast.success(`图片 "${image.origin_name}" 的链接已复制到剪贴板！`)
+  } catch {
+    const input = document.querySelectorAll<HTMLInputElement>('.link-input')[index]
+    if (input) {
+      input.select()
       document.execCommand('copy')
-      showSuccessMessage('链接已复制到剪贴板！')
+      toast.success('链接已复制到剪贴板！')
+    } else {
+      toast.error('复制失败，请手动复制')
     }
   }
 }
 </script>
+
 
 <style scoped>
 .upload-page {
@@ -1809,4 +1748,9 @@ const copyLink = async () => {
 .upload-card {
   animation: fadeIn 0.5s ease-out;
 }
+.queue-toolbar { display:flex; align-items:center; gap:14px; margin-bottom:12px; flex-wrap:wrap; }
+.queue-count { font-size:13px; color:#6b7280; }
+.watermark-toggle { font-size:13px; color:#92400e; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.upload-all-btn { margin-left:auto; padding:8px 18px; background:#3b82f6; color:#fff; border:none; border-radius:8px; cursor:pointer; font-size:14px; }
+.upload-all-btn:disabled { opacity:.55; cursor:not-allowed; }
 </style> 

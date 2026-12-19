@@ -1,19 +1,45 @@
+# Slink 单容器部署（SQLite + 内存缓存 + 本地存储，个人图床推荐形态）
+#
+# 用法：
+#   cp .env.example .env        # 改掉 SLINK_JWT_SECRET 占位值（长随机串）
+#   docker compose up -d --build
+#   浏览器打开 http://127.0.0.1:8080 完成初始化向导
+#
+# 初始化向导填写要点：
+#   - 数据库选 sqlite，路径填 /app/data/data.db（持久化卷内的绝对路径；
+#     不要用默认的相对路径 data.db，重建容器会丢库并被锁死）
+#   - 缓存选内存（memory）
+#   - 完成后在后台把默认存储策略 URL 改为 https://你的域名/static
+#
+# 数据目录：默认落在当前目录 ./docker-data 下（config/data/static 三件套），
+# 可在 .env 里用 SLINK_DATA_ROOT 改到别处。容器以 uid/gid 1000 运行，
+# 若宿主机目录不可写，先执行：
+#   mkdir -p docker-data/{config,data,static} && sudo chown -R 1000:1000 docker-data
 services:
   slink:
     build: .
+    # 只绑本机回环，公网访问请走 nginx 反代（见 deploy/nginx.conf.example）。
+    # 警告：不要改成 8080:8080 直接暴露公网——首次启动到你完成初始化向导
+    # 之间，任何人扫到端口都能抢先初始化成为管理员。
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${SLINK_PORT:-8080}:8080"
     environment:
       GIN_MODE: release
-      # 必设长随机串；可用 openssl rand -base64 48
-      SLINK_JWT_SECRET: ${SLINK_JWT_SECRET:?set SLINK_JWT_SECRET in .env file}
+      # 必填长随机串（太短后端会拒绝启动）；可用 openssl rand -base64 48 生成
+      SLINK_JWT_SECRET: ${SLINK_JWT_SECRET:?请在 .env 中设置 SLINK_JWT_SECRET 长随机串}
       SLINK_ADDR: ":8080"
-      # 无 config/database.json 时生效（首次初始化）
+      # 无 config/database.json 时生效（首次初始化）；向导完成后以配置文件为准
       DB_TYPE: sqlite
       DB_NAME: /app/data/data.db
     volumes:
-      # 宿主机持久化根目录，默认 U 盘路径；可在 .env 中设置 SLINK_DATA_ROOT=其他路径
-      - ${SLINK_DATA_ROOT:-/mnt/usb1/Slink}/config:/app/config
-      - ${SLINK_DATA_ROOT:-/mnt/usb1/Slink}/data:/app/data
-      - ${SLINK_DATA_ROOT:-/mnt/usb1/Slink}/static:/app/static
+      - ${SLINK_DATA_ROOT:-./docker-data}/config:/app/config
+      - ${SLINK_DATA_ROOT:-./docker-data}/data:/app/data
+      - ${SLINK_DATA_ROOT:-./docker-data}/static:/app/static
+    # 1GB 小鸡上与其它服务共存的护栏，按需调整
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped

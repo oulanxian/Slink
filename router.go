@@ -4,8 +4,11 @@ import (
 	"Slink/api"
 	"Slink/middleware"
 	"Slink/model"
+	"context"
 	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/thinkerou/favicon"
@@ -13,6 +16,21 @@ import (
 
 func SetupRouter() *gin.Engine {
 	r := gin.New()
+	// 只信任本机反代（nginx）的 X-Forwarded-For，防止伪造 ClientIP 绕限流/污染日志；
+	// 特殊部署可用 SLINK_TRUSTED_PROXIES 覆盖（逗号分隔，"none" 表示不信任任何代理）。
+	if raw := strings.TrimSpace(os.Getenv("SLINK_TRUSTED_PROXIES")); raw == "none" {
+		_ = r.SetTrustedProxies(nil)
+	} else if raw != "" {
+		var proxies []string
+		for _, p := range strings.Split(raw, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				proxies = append(proxies, p)
+			}
+		}
+		_ = r.SetTrustedProxies(proxies)
+	} else {
+		_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+	}
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestLogger())
 	// 以下中间件必须在注册任何路由之前 Use，否则对已注册路由不生效
@@ -21,6 +39,7 @@ func SetupRouter() *gin.Engine {
 	configureCORSMiddleware(r)
 	r.Use(InitGuard())
 	configureStaticFiles(r)
+	r.GET("/health", healthCheck)
 
 	apiGroup := r.Group("/api")
 	{
@@ -76,7 +95,7 @@ func configureUserRoutes(apiGroup *gin.RouterGroup) {
 	{
 		userGroup.GET("/info", api.GetCurrentUser)
 		userGroup.GET("/config", api.GetUserConfig)
-		userGroup.PUT("/info", api.UpdateUserConfig)
+		userGroup.PUT("/info", middleware.RequireOldPasswordForChange(), api.UpdateUserConfig)
 		userGroup.GET("/dashboard", api.Dashboard)
 	}
 }
@@ -163,10 +182,32 @@ func configureFrontendRoutes(r *gin.Engine) {
 	})
 }
 
-func getBaseConfig(c *gin.Context) {
-	res, err := model.GetAllConfigs(model.DB)
+// healthCheck 真健康检查：DB 连通才返回 200（供 Docker/systemd 探活）。
+func healthCheck(c *gin.Context) {
+	if model.DB == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "error": "database not initialized"})
+		return
+	}
+	sqlDB, err := model.DB.DB()
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取配置失败", "data": nil, "details": err.Error()})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "error": "database unavailable"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	if err := sqlDB.PingContext(ctx); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unhealthy", "error": "database ping failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+// getBaseConfig 未登录公开配置：只返回白名单键（前端开关），
+// mail/SMTP 密码、防盗链域名等敏感配置绝不外泄。
+func getBaseConfig(c *gin.Context) {
+	res, err := model.GetPublicConfigs(model.DB)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "msg": "读取配置失败", "data": nil})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"code": 200, "msg": "success", "data": res})

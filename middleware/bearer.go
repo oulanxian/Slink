@@ -3,143 +3,105 @@ package middleware
 import (
 	"Slink/model"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
-// BearerAuthMiddleware Bearer Token认证中间件
-// 支持 Authorization: Bearer <token> 格式
+func abortUnauthorized(c *gin.Context, message string) {
+	c.JSON(http.StatusUnauthorized, gin.H{
+		"status":  false,
+		"message": message,
+	})
+	c.Abort()
+}
+
+// authenticatePAT 校验 Personal Access Token 并返回所属用户。
+// 归属以 user_id 为准（旧记录在 model 层自动补绑/升级哈希）。
+func authenticatePAT(token string) (*model.User, error) {
+	accessToken, err := model.GetPersonalAccessTokenByToken(model.DB, token)
+	if err != nil {
+		return nil, err
+	}
+	if accessToken.UserID != 0 {
+		return model.GetUserByID(model.DB, accessToken.UserID)
+	}
+	// 理论上 model 层已补绑；兜底按旧 Username 查
+	return model.GetUserByEmail(model.DB, accessToken.Username)
+}
+
+func setAuthContext(c *gin.Context, user *model.User) {
+	c.Set("userID", user.ID)
+	c.Set("username", user.Email)
+	c.Set("email", user.Email)
+	c.Set("account", user.Email)
+	c.Set("isAdmin", user.IsAdmin)
+}
+
+// BearerAuthMiddleware Bearer Token 认证中间件（PAT）
 func BearerAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 获取Authorization头
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "缺少Authorization头",
-			})
-			c.Abort()
+		token, ok := extractBearerToken(c)
+		if !ok {
+			abortUnauthorized(c, "缺少Authorization头或格式错误，应为: Bearer <token>")
 			return
 		}
-
-		// 检查Bearer前缀
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "Authorization格式错误，应为: Bearer <token>",
-			})
-			c.Abort()
-			return
-		}
-
-		token := parts[1]
-
-		// 验证token
-		accessToken, err := model.GetPersonalAccessTokenByToken(model.DB, token)
+		user, err := authenticatePAT(token)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "无效的token",
-			})
-			c.Abort()
+			abortUnauthorized(c, "无效的token")
 			return
 		}
-
-		// 根据username获取用户信息
-		user, err := model.GetUserByEmail(model.DB, accessToken.Username)
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "用户不存在",
-			})
-			c.Abort()
-			return
-		}
-
-		// 将用户ID存入上下文
-		c.Set("userID", user.ID)
-		c.Set("username", user.Email)
-		c.Set("isAdmin", user.IsAdmin)
-
+		setAuthContext(c, user)
 		c.Next()
 	}
 }
 
-// JWTOrBearerAuthMiddleware JWT或Bearer Token认证中间件
-// 优先尝试JWT，如果失败则尝试Bearer Token
+// JWTOrBearerAuthMiddleware JWT 或 Bearer Token 认证中间件。
+// JWT 校验含用户存在性与 TokenVersion 吊销检查；
+// JWT 验签通过但用户已删/已改密时直接拒绝，不再降级尝试 PAT。
 func JWTOrBearerAuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 获取Authorization头
-		authHeader := c.GetHeader("Authorization")
-
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "缺少Authorization头",
-			})
-			c.Abort()
+		token, ok := extractBearerToken(c)
+		if !ok {
+			abortUnauthorized(c, "缺少Authorization头或格式错误，应为: Bearer <token>")
 			return
 		}
 
-		// 检查Bearer前缀
-		parts := strings.SplitN(authHeader, " ", 2)
-		if len(parts) != 2 || parts[0] != "Bearer" {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "Authorization格式错误，应为: Bearer <token>",
-			})
-			c.Abort()
-			return
-		}
-
-		token := parts[1]
-
-		// 先尝试JWT认证
-		claims, err := ParseToken(token)
-		if err == nil {
-			// JWT认证成功
-			c.Set("userID", claims.UserID)
-			c.Set("email", claims.Email)
-
-			// 获取用户信息以确定是否为管理员（带短缓存，避免每请求查库）
-			user, err := GetCachedUser(claims.UserID)
-			if err == nil {
-				c.Set("isAdmin", user.IsAdmin)
+		if claims, err := ParseToken(token); err == nil {
+			user, err := ValidateClaimsUser(claims)
+			if err != nil {
+				abortUnauthorized(c, "Token无效或已失效")
+				return
 			}
-
+			setAuthContext(c, user)
 			c.Next()
 			return
 		}
 
-		// JWT认证失败，尝试Personal Access Token
-		accessToken, err := model.GetPersonalAccessTokenByToken(model.DB, token)
+		user, err := authenticatePAT(token)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "无效的token",
-			})
-			c.Abort()
+			abortUnauthorized(c, "无效的token")
 			return
 		}
-
-		// 根据username获取用户信息
-		user, err := model.GetUserByEmail(model.DB, accessToken.Username)
-		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{
-				"status":  false,
-				"message": "用户不存在",
-			})
-			c.Abort()
-			return
-		}
-
-		// 将用户ID存入上下文
-		c.Set("userID", user.ID)
-		c.Set("username", user.Email)
-		c.Set("isAdmin", user.IsAdmin)
-
+		setAuthContext(c, user)
 		c.Next()
 	}
+}
+
+// OptionalAuthUser 尝试从 Authorization 头解析用户（JWT 或 PAT），
+// 无头/无效时返回 nil 不报错。供私有图片直链等可选鉴权场景使用。
+func OptionalAuthUser(c *gin.Context) *model.User {
+	token, ok := extractBearerToken(c)
+	if !ok {
+		return nil
+	}
+	if claims, err := ParseToken(token); err == nil {
+		if user, err := ValidateClaimsUser(claims); err == nil {
+			return user
+		}
+		return nil
+	}
+	if user, err := authenticatePAT(token); err == nil {
+		return user
+	}
+	return nil
 }

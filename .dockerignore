@@ -1,14 +1,38 @@
+# 版本控制与本地杂项
 .git
 .gitignore
 **/.DS_Store
-SlinkWeb/node_modules
-# 保留 SlinkWeb/dist：镜像直接使用宿主机 pnpm run build 产物
-backweb/node_modules
-backweb/dist
-dist
 .claude
-*.md
 agent-transcripts
 terminals
+
+# 密钥与环境
 .env
 .env.local
+
+# 运行时数据（绝不能进镜像：含数据库、配置里的明文密码、用户图片）
+config/
+static/
+data/
+docker-data/
+data.db
+data.db-wal
+data.db-shm
+*.db
+*.log
+
+# 前端构建在容器内完成（见 Dockerfile frontend 阶段），
+# 宿主机的 node_modules / dist 不进构建上下文
+SlinkWeb/node_modules
+SlinkWeb/dist
+node_modules
+dist
+
+# 编译产物
+slink
+slink.exe
+
+# 文档与部署示例不进镜像
+*.md
+deploy/
+tools/lsky-import/

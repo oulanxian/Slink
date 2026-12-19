@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
+	"net"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
@@ -21,13 +25,29 @@ type SFTPStorage struct {
 
 // NewSFTPStorage 创建 SFTP 存储实例
 func NewSFTPStorage(cfg *Config) (*SFTPStorage, error) {
-	// 配置 SSH 客户端
+	// 配置 SSH 客户端。主机密钥校验：策略 extra.host_key_fingerprint
+	// （SHA256 指纹，如 SHA256:xxxx）配置后严格校验；未配置时为兼容
+	// 现有部署仍放行但打警告日志，强烈建议配置指纹防中间人窃口令。
+	hostKeyCallback := ssh.InsecureIgnoreHostKey()
+	if fp := strings.TrimSpace(cfg.Extra["host_key_fingerprint"]); fp != "" {
+		want := strings.TrimPrefix(fp, "SHA256:")
+		hostKeyCallback = func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+			got := strings.TrimPrefix(ssh.FingerprintSHA256(key), "SHA256:")
+			if got != want {
+				return fmt.Errorf("SFTP 主机密钥指纹不匹配（期望 %s，实际 %s）", want, got)
+			}
+			return nil
+		}
+	} else {
+		log.Printf("[slink] 警告: SFTP 策略未配置 host_key_fingerprint，主机密钥未校验，存在中间人风险")
+	}
 	config := &ssh.ClientConfig{
 		User: cfg.AccessKey,
 		Auth: []ssh.AuthMethod{
 			ssh.Password(cfg.SecretKey),
 		},
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // 生产环境应该验证主机密钥
+		HostKeyCallback: hostKeyCallback,
+		Timeout:         10 * time.Second,
 	}
 
 	// 连接 SSH
@@ -143,7 +163,10 @@ func (s *SFTPStorage) GetURL(path string) string {
 func (s *SFTPStorage) Exists(path string) (bool, error) {
 	_, err := s.sftpClient.Stat(path)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
