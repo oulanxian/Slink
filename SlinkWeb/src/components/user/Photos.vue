@@ -928,7 +928,7 @@ async function checkCapabilities() {
         (c: any) => c?.plugin_id === pluginId && c?.capability === capability && c?.available !== false
       )
     semanticAvailable.value = has('semantic-search', 'search')
-    faceAvailable.value = has('face-cluster', 'persons')
+    faceAvailable.value = has('face-cluster', 'persons') || has('face-cluster-insightface', 'persons')
     tagAvailable.value = has('auto-tag', 'tag')
     ocrAvailable.value = has('ocr', 'search_text')
     dewatermarkAvailable.value = has('dewatermark', 'inpaint')
