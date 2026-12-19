@@ -10,14 +10,11 @@ import (
 // InitPostgreSQL 初始化PostgreSQL数据库连接
 // 连接到PostgreSQL数据库并创建数据库（如果不存在）
 func InitPostgreSQL(config *DBConfig) (*gorm.DB, error) {
+	if err := validateDBConfig(config); err != nil {
+		return nil, err
+	}
 	// 先连接postgres系统数据库
-	dsn := fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=postgres sslmode=%s",
-		config.Host,
-		config.Port,
-		config.User,
-		config.Password,
-		config.SSLMode,
-	)
+	dsn := pgDSN(config, "postgres")
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -38,14 +35,7 @@ func InitPostgreSQL(config *DBConfig) (*gorm.DB, error) {
 	sqlDB.Close()
 
 	// 连接到指定数据库
-	dsn = fmt.Sprintf("host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		config.Host,
-		config.Port,
-		config.User,
-		config.Password,
-		config.DBName,
-		config.SSLMode,
-	)
+	dsn = pgDSN(config, config.DBName)
 
 	db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{})
 	if err != nil {

@@ -7,7 +7,7 @@
           <!-- Logo和品牌 -->
           <div class="flex items-center space-x-2">
             <img :src="logoImage" alt="Slink Logo" class="h-6 w-auto">
-            <span class="font-bold text-base">个人图床</span>
+            <span class="font-bold text-base">{{ siteName }}</span>
           </div>
           
           <!-- 用户区域 -->
@@ -50,30 +50,22 @@
         <!-- 欢迎信息 -->
         <div class="text-center mb-6">
           <h1 class="text-[clamp(1.5rem,3vw,2rem)] font-bold text-neutral-800 mb-2">
-            自托管个人图床
+            {{ siteName }}
           </h1>
           <p class="text-neutral-600 max-w-xl mx-auto text-sm">
-            私有部署、单账号管理。登录后可上传与管理图片，支持拖拽与多种格式（游客上传取决于系统设置）。
+            {{ siteDescription || '私有部署、登录后可上传与管理图片，支持拖拽与多种格式。' }}
+          </p>
+          <p v-if="siteNotice" class="mt-3 inline-block bg-amber-50 border border-amber-200 text-amber-700 text-xs rounded-lg px-3 py-2">
+            <i class="fa fa-bullhorn mr-1"></i>{{ siteNotice }}
           </p>
         </div>
         
-        <!-- 游客提示 -->
+        <!-- 未登录提示 -->
         <div v-if="!isLoggedIn" class="bg-primary/10 border border-primary/20 rounded-lg p-3 mb-6 text-center">
           <p class="text-neutral-700 text-sm">
             <i class="fa fa-info-circle mr-2 text-primary"></i>
-            您当前以游客身份使用
-            <span v-if="isSystemConfigLoaded && !isGuestUploadEnabled">
-              （游客上传已关闭，请登录站长账号）
-            </span>
-            <span v-else>
-              ，登录后可使用完整图床功能
-              <button 
-                @click="openModal" 
-                class="text-primary font-medium hover:underline"
-              >
-                登录
-              </button>
-            </span>
+            请登录后上传与管理图片
+            <button @click="openModal" class="text-primary font-medium hover:underline">登录</button>
           </p>
         </div>
         
@@ -109,7 +101,7 @@
             />
             <p class="text-neutral-500 mt-4 text-xs">
               <i class="fa fa-info-circle mr-1"></i>
-              最大可上传 14.77 MB 的图片；登录站长账号后按系统策略上传与管理
+              登录后按系统上传策略上传与管理图片
               <span v-if="isSystemConfigLoaded && defaultStorageGB > 0">
                 ，默认配额约 {{ defaultStorageGB }} GB（可在后台调整）
               </span>
@@ -125,11 +117,11 @@
             <ul class="space-y-1 text-neutral-600 text-xs">
               <li class="flex items-start">
                 <i class="fa fa-check-circle text-green-500 mt-0.5 mr-2"></i>
-                <span>支持 JPG、PNG、GIF、WebP、SVG 等常见图片格式</span>
+                <span>支持 JPG、PNG、GIF、WebP 等常见图片格式（以系统上传策略为准）</span>
               </li>
               <li class="flex items-start">
                 <i class="fa fa-clock-o text-orange-500 mt-0.5 mr-2"></i>
-                <span>若开启游客上传，请自行在后台制定保留策略；站长资源建议登录后管理</span>
+                <span>图片保存在你自己的服务器或对象存储中</span>
               </li>
               <li class="flex items-start">
                 <i class="fa fa-ban text-red-500 mt-0.5 mr-2"></i>
@@ -200,22 +192,9 @@
               <i class="fa fa-exclamation-triangle mr-1"></i>
               请勿上传违反中国大陆和香港法律的图片，违者后果自负。
             </p>
+            <p v-if="icpNo" class="text-neutral-500 text-xs mt-1">{{ icpNo }}</p>
           </div>
           
-          <div class="flex space-x-4">
-            <a href="#" class="text-neutral-500 hover:text-primary transition-colors" title="GitHub">
-              <i class="fa fa-github text-lg"></i>
-            </a>
-            <a href="#" class="text-neutral-500 hover:text-primary transition-colors" title="Twitter">
-              <i class="fa fa-twitter text-lg"></i>
-            </a>
-            <a href="#" class="text-neutral-500 hover:text-primary transition-colors" title="微博">
-              <i class="fa fa-weibo text-lg"></i>
-            </a>
-            <a href="#" class="text-neutral-500 hover:text-primary transition-colors" title="微信">
-              <i class="fa fa-wechat text-lg"></i>
-            </a>
-          </div>
         </div>
       </div>
     </footer>
@@ -386,7 +365,6 @@ const activeTab = ref<'login' | 'register'>('login')
 const loginForm = reactive({
   username: '',
   password: '',
-  remember: false
 })
 const registerForm = reactive({
   username: '',
@@ -405,7 +383,10 @@ const isRegisterEnabled = computed(() => userStore.isRegisterEnabled)
 const isLoggedIn = computed(() => userStore.isLoggedIn)
 const userName = computed(() => userStore.userName)
 
-const isGuestUploadEnabled = computed(() => userStore.isGuestUploadEnabled)
+const siteName = computed(() => userStore.siteName)
+const siteNotice = computed(() => userStore.siteNotice)
+const siteDescription = computed(() => userStore.siteDescription)
+const icpNo = computed(() => userStore.icpNo)
 const defaultStorageGB = computed(() => userStore.defaultStorageGB)
 const isSystemConfigLoaded = computed(() => userStore.isSystemConfigLoaded)
 
@@ -425,7 +406,6 @@ const closeModal = () => {
   loginError.value = ''
   loginForm.username = ''
   loginForm.password = ''
-  loginForm.remember = false
   registerForm.username = ''
   registerForm.name = ''
   registerForm.password = ''
@@ -512,7 +492,6 @@ const handleLogin = async () => {
       loginError.value = response.message || '登录失败'
     }
   } catch (error: any) {
-    console.error('Login error:', error)
     if (error.response?.data?.message) {
       loginError.value = error.response.data.message
     } else if (error.response?.status === 401) {
@@ -571,13 +550,7 @@ const handleLogout = () => {
 
 // 生命周期
 onMounted(async () => {
-  // 添加Font Awesome CDN
-  if (!document.querySelector('link[href*="font-awesome"]')) {
-    const link = document.createElement('link')
-    link.href = 'https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css'
-    link.rel = 'stylesheet'
-    document.head.appendChild(link)
-  }
+  // Font Awesome 已在 main.ts 本地打包引入
   
   // 检查初始化状态
   try {
@@ -588,15 +561,12 @@ onMounted(async () => {
       return
     }
   } catch (error) {
-    console.error('检查初始化状态失败:', error)
   }
   
   // 获取系统配置
   try {
     await userStore.getSystemInfo()
-    console.log('系统配置已加载:', userStore.systemConfig)
   } catch (error) {
-    console.error('获取系统配置失败:', error)
   }
   
 })

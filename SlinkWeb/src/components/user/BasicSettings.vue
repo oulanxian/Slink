@@ -47,15 +47,18 @@
               </select>
             </div>
 
-            <!-- 密码 -->
+            <!-- 修改密码（不修改请全部留空） -->
             <div class="form-group">
-              <label class="form-label">不修改请留空</label>
-              <input 
-                type="password" 
-                class="form-input"
-                v-model="form.password"
-                placeholder="请输入新密码"
-              >
+              <label class="form-label">旧密码</label>
+              <input type="password" class="form-input" v-model="form.oldPassword" placeholder="修改密码时必填" autocomplete="current-password">
+            </div>
+            <div class="form-group">
+              <label class="form-label">新密码</label>
+              <input type="password" class="form-input" v-model="form.password" placeholder="至少 6 位" autocomplete="new-password">
+            </div>
+            <div class="form-group">
+              <label class="form-label">确认新密码</label>
+              <input type="password" class="form-input" v-model="form.confirmPassword" placeholder="再次输入新密码" autocomplete="new-password">
             </div>
 
             <!-- 是否自动清除预览 -->
@@ -110,7 +113,7 @@
 
             <!-- 图片默认权限 -->
             <div class="form-group">
-              <label class="form-label">设置上传的图片默认的权限(公开还是私有,公开的图片将会出现在画廊中,你也可以通过图片管理单独设置权限)</label>
+              <label class="form-label">设置上传的图片默认权限（公开 / 私有）</label>
               <div class="radio-group">
                 <label class="radio-item">
                   <input 
@@ -174,7 +177,9 @@ const form = reactive({
   account: '',
   nickname: '',
   defaultStrategy: '',
+  oldPassword: '',
   password: '',
+  confirmPassword: '',
   autoClear: 0,
   pasteAction: 0,
   defaultPermission: 1
@@ -204,7 +209,6 @@ const fetchUserInfo = async () => {
       strategies.value = userStrategies
     }
   } catch (error) {
-    console.error('获取用户信息失败:', error)
   } finally {
     loading.value = false
   }
@@ -212,6 +216,13 @@ const fetchUserInfo = async () => {
 
 // 提交处理
 const handleSubmit = async () => {
+  const wantsPasswordChange = !!(form.oldPassword || form.password || form.confirmPassword)
+  if (wantsPasswordChange) {
+    if (!form.oldPassword) { toast.warning('请输入旧密码'); return }
+    if (form.password.length < 6) { toast.warning('新密码至少 6 位'); return }
+    if (form.password !== form.confirmPassword) { toast.warning('两次输入的新密码不一致'); return }
+    if (form.password === form.oldPassword) { toast.warning('新密码不能与旧密码相同'); return }
+  }
   try {
     loading.value = true
     
@@ -224,25 +235,25 @@ const handleSubmit = async () => {
       default_permission: form.defaultPermission
     }
     
-    // 只有当密码不为空时才包含密码字段
-    if (form.password.trim()) {
+    if (wantsPasswordChange) {
+      apiData.old_password = form.oldPassword
       apiData.password = form.password
     }
     
-    console.log('保存设置:', apiData)
     
     // 调用API保存用户配置
     const response = await userAPI.updateUserInfo(apiData)
     if (response.data.status) {
       await fetchUserInfo()
+      form.oldPassword = ''
       form.password = ''
+      form.confirmPassword = ''
       toast.success('设置已保存')
     } else {
       toast.error(response.data.message || '保存失败')
     }
   } catch (error) {
-    console.error('保存设置失败:', error)
-    toast.error('保存失败，请稍后重试')
+    toast.error((error as any)?.response?.data?.message || '保存失败，请稍后重试')
   } finally {
     loading.value = false
   }

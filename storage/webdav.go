@@ -124,7 +124,10 @@ func (s *WebDAVStorage) GetURL(path string) string {
 func (s *WebDAVStorage) Exists(path string) (bool, error) {
 	info, err := s.client.Stat(path)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return info != nil, nil
 }
@@ -167,3 +170,6 @@ func (s *WebDAVStorage) createDirRecursive(dir string) error {
 func (s *WebDAVStorage) ReadStream(path string) (io.ReadCloser, error) {
 	return s.client.ReadStream(path)
 }
+
+// Close WebDAV 客户端无长连接需释放
+func (s *WebDAVStorage) Close() error { return nil }

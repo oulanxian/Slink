@@ -2,7 +2,8 @@ import request, { http } from '../utils/request'
 
 // API响应接口
 interface ApiResponse<T> {
-  status: string
+  // 拦截器已把后端 bool/"success" 归一化为 boolean
+  status: boolean
   message: string
   data: T
 }
@@ -76,25 +77,16 @@ export const authAPI = {
     return http.post<ApiResponse<UserInfo>>('/api/login', { username, password })
   },
 
-  // 注册
-  register: (email: string, password: string, name: string, verificationCode: string) => {
+  // 注册（与后端 /api/register 字段对齐）
+  register: (username: string, password: string, name?: string) => {
     return http.post<ApiResponse<UserInfo>>('/api/register', {
-      email,
+      username,
       password,
-      name,
-      verification_code: verificationCode
+      name: name || username
     })
   },
 
-  // 发送验证码
-  sendVerificationCode: (email: string) => {
-    return http.post<ApiResponse<any>>('/api/auth/send-verification-code', { email })
-  },
 
-  // 登出
-  logout: () => {
-    return http.post<ApiResponse<any>>('/api/auth/logout')
-  }
 }
 
 // 用户相关API
@@ -125,11 +117,11 @@ export const userAPI = {
     return http.put<ApiResponse<UserInfo>>('/api/user/info', userData)
   },
 
-  // 修改密码
+  // 修改密码（走 PUT /api/user/info，后端校验旧密码）
   changePassword: (oldPassword: string, newPassword: string) => {
-    return http.put<ApiResponse<any>>('/api/user/change-password', {
+    return http.put<ApiResponse<any>>('/api/user/info', {
       old_password: oldPassword,
-      new_password: newPassword
+      password: newPassword
     })
   }
 }
@@ -137,18 +129,20 @@ export const userAPI = {
 // 图片相关API
 export const imageAPI = {
   // 上传单张图片
-  uploadImage: (file: File, onProgress?: UploadProgressCallback, strategyId?: number) => {
-    return http.upload<ApiResponse<ImageInfo>>('/api/image/upload', file, onProgress, 'image', strategyId)
+  uploadImage: (file: File, onProgress?: UploadProgressCallback, strategyId?: number, signal?: AbortSignal) => {
+    return http.upload<ApiResponse<ImageInfo>>('/api/image/upload', file, onProgress, 'image', strategyId, signal)
   },
 
-  // 批量上传图片
-  uploadMultipleImages: (files: File[], onProgress?: UploadProgressCallback) => {
-    return http.uploadMultiple<ApiResponse<ImageInfo[]>>('/api/image/upload-multiple', files, onProgress, 'image')
-  },
 
   // 获取图片列表（分页）
-  getImageList: (page: number = 1, limit: number = 20) => {
-    return http.get<ApiResponse<ImageInfo[]> & { total: number; page: number; limit: number }>(`/api/image/list?page=${page}&limit=${limit}`)
+  getImageList: (page: number = 1, limit: number = 20, keyword?: string) => {
+    const params: Record<string, string | number> = { page, limit }
+    if (keyword?.trim()) {
+      // 服务端搜索参数（后端支持后即生效；不支持时前端对当前页再过滤兜底）
+      params.keyword = keyword.trim()
+      params.search = keyword.trim()
+    }
+    return http.get<ApiResponse<ImageInfo[]> & { total: number; page: number; limit: number }>('/api/image/list', { params })
   },
 
   // 删除图片
@@ -158,7 +152,7 @@ export const imageAPI = {
 
   // 从 URL 上传图片（失败由用户手动重试）
   uploadFromUrl: (data: { url: string; strategy_id?: number }) => {
-    return http.post<ApiResponse<ImageInfo>>('/api/image/upload-url-v2', data)
+    return http.post<ApiResponse<ImageInfo>>('/api/image/upload-url-v2', data, { timeout: 0 })
   },
 
   // 批量删除图片
@@ -209,12 +203,6 @@ export const adminAPI = {
     return http.delete<ApiResponse<any>>(`/api/admin/users/${userId}`)
   },
 
-  // 更新用户权限
-  updateUserRole: (userId: number, isAdmin: boolean) => {
-    return http.put<ApiResponse<any>>(`/api/admin/users/${userId}/role`, {
-      is_admin: isAdmin
-    })
-  },
 
   // 获取系统统计信息
   getSystemStats: () => {
@@ -222,12 +210,16 @@ export const adminAPI = {
   },
 
   // 获取所有图片列表（管理员）
-  getAllImages: (page: number = 1, limit: number = 20, userId?: number) => {
+  getAllImages: (page: number = 1, limit: number = 20, userId?: number, keyword?: string) => {
     const params: any = { page, limit }
     if (userId) {
       params.user_id = userId
     }
-    return http.get<ApiResponse<{ images: ImageInfo[], total: number }>>('/api/admin/images', {
+    if (keyword?.trim()) {
+      params.keyword = keyword.trim()
+      params.search = keyword.trim()
+    }
+    return http.get<ApiResponse<ImageInfo[]> & { total: number; page: number; limit: number }>('/api/admin/images', {
       params
     })
   },
@@ -239,10 +231,6 @@ export const adminAPI = {
     })
   },
 
-  // 管理员删除图片
-  adminDeleteImage: (imageId: number) => {
-    return http.delete<ApiResponse<any>>(`/api/admin/images/${imageId}`)
-  },
 
   // 获取系统配置
   getSystemConfigs: () => {
@@ -332,22 +320,12 @@ interface StorageStrategy {
 interface StorageConfig {
   url: string
   root: string
-  queries: string | null
+  queries: Record<string, string> | null
   auth_type: string
 }
 
 // 系统设置相关API
 export const systemAPI = {
-  // 获取系统设置
-  getSystemSettings: () => {
-    return http.get<ApiResponse<any>>('/api/system/settings')
-  },
-
-  // 更新系统设置
-  updateSystemSettings: (settings: any) => {
-    return http.put<ApiResponse<any>>('/api/system/settings', settings)
-  },
-
   // 获取存储策略列表
   getStorageStrategies: () => {
     return http.get<ApiResponse<StorageStrategy[]>>('/api/storages/strategies')
@@ -382,6 +360,48 @@ export const systemAPI = {
   getStorageStrategyDetail: (id: number) => {
     return http.get<ApiResponse<StorageStrategy>>(`/api/storages/strategies/${id}`)
   }
+}
+
+
+// 个人访问令牌（PAT）
+export interface PersonalToken {
+  id: number
+  api_name: string
+  token: string
+  created_at: string
+}
+export const tokenAPI = {
+  list: () => http.get<ApiResponse<PersonalToken[]>>('/api/tokens/'),
+  create: (apiName: string) =>
+    http.post<ApiResponse<PersonalToken>>('/api/tokens/', { api_name: apiName }),
+  remove: (id: number) => http.delete<ApiResponse<any>>(`/api/tokens/${id}`),
+}
+
+// 图片分享
+export interface ShareItem {
+  id: number
+  share_code: string
+  share_url: string
+  image_id: number
+  image_name: string
+  password_enabled: boolean
+  expires_at: string | null
+  view_count: number
+  max_views: number
+  is_active: boolean
+  is_expired: boolean
+  created_at: string
+}
+export const shareAPI = {
+  create: (data: { image_id: number; password?: string; expires_in?: number; max_views?: number }) =>
+    http.post<ApiResponse<any>>('/api/shares/', data),
+  listMine: () => http.get<ApiResponse<ShareItem[]>>('/api/shares/my'),
+  remove: (id: number) => http.delete<ApiResponse<any>>(`/api/shares/${id}`),
+  setActive: (id: number, isActive: boolean) =>
+    http.put<ApiResponse<any>>(`/api/shares/${id}/status`, { is_active: isActive }),
+  // 公开访问分享（有密码时传 password）
+  view: (code: string, password?: string) =>
+    http.post<ApiResponse<any>>(`/api/share/${encodeURIComponent(code)}`, password ? { password } : {}),
 }
 
 // 初始化相关API
@@ -423,5 +443,7 @@ export default {
   image: imageAPI,
   admin: adminAPI,
   system: systemAPI,
+  token: tokenAPI,
+  share: shareAPI,
   init: initAPI
 } 

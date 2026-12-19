@@ -1,21 +1,27 @@
 <template>
-  <PageLayout 
+  <PageLayout
     title="我的图片"
     description="查看和管理您上传的所有图片"
-    icon-class="fa fa-images"
+    icon-class="fa fa-picture-o"
   >
-
-    <!-- 操作栏 -->
     <div class="action-bar">
       <div class="search-box">
-        <input 
-          type="text" 
-          placeholder="搜索图片名称..."
+        <input
+          type="text"
+          placeholder="搜索图片名称（回车搜索）..."
           class="search-input"
           v-model="searchKeyword"
           @keyup.enter="handleSearch"
         >
         <i class="fa fa-search search-icon"></i>
+      </div>
+      <div class="batch-actions">
+        <label class="select-all">
+          <input type="checkbox" :checked="allPageSelected" @change="toggleSelectPage" /> 全选本页
+        </label>
+        <button type="button" class="batch-delete-btn" :disabled="selectedIds.size === 0 || batchDeleting" @click="handleBatchDelete">
+          <i class="fa fa-trash mr-1"></i>批量删除（{{ selectedIds.size }}）
+        </button>
       </div>
       <div class="loading-indicator" v-if="loading">
         <i class="fa fa-spinner fa-spin"></i>
@@ -23,24 +29,30 @@
       </div>
     </div>
 
-         <!-- 调试信息 -->
-     <div v-if="images.length === 0 && !loading" class="debug-info">
-       <p>没有图片数据</p>
-       <p>总图片数: {{ totalImages }}</p>
-       <p>当前页: {{ currentPage }}</p>
-     </div>
-     
-     <!-- 图片网格 -->
-     <div class="images-grid">
-       <div 
-         v-for="image in filteredImages" 
-         :key="image.id" 
-         class="image-card"
-         @contextmenu.prevent="showContextMenu($event, image)"
-         @click="handleImageClick(image)"
-       >
-                 <div class="image-container">
-           <img :src="fixImageUrl(image.links.url)" :alt="image.origin_name" class="image-thumbnail">
+    <div v-if="images.length === 0 && !loading" class="empty-state">
+      <p>{{ searchKeyword ? '没有找到匹配的图片' : '暂无图片，去上传页添加吧' }}</p>
+    </div>
+
+    <div class="images-grid">
+      <div
+        v-for="image in images"
+        :key="image.id"
+        class="image-card"
+        :class="{ selected: selectedIds.has(image.id) }"
+        @contextmenu.prevent="showContextMenu($event, image)"
+        @click="handleView(image)"
+      >
+        <div class="image-container">
+          <img
+            :src="thumbSrc(image)"
+            :alt="image.origin_name"
+            class="image-thumbnail"
+            loading="lazy"
+            @error="onThumbError($event, image)"
+          >
+          <label class="select-checkbox" @click.stop>
+            <input type="checkbox" :checked="selectedIds.has(image.id)" @change="toggleSelect(image.id)" />
+          </label>
           <div class="image-overlay">
             <div class="overlay-actions">
               <button class="action-btn" @click.stop="handleView(image)" title="查看原图">
@@ -49,6 +61,12 @@
               <button class="action-btn" @click.stop="handleCopyLink(image, 'url')" title="复制链接">
                 <i class="fa fa-link"></i>
               </button>
+              <button class="action-btn" @click.stop="openShare(image)" title="分享">
+                <i class="fa fa-share-alt"></i>
+              </button>
+              <button class="action-btn" @click.stop="openRename(image)" title="重命名">
+                <i class="fa fa-edit"></i>
+              </button>
             </div>
           </div>
           <button class="delete-btn" @click.stop="handleDelete(image)" title="删除图片">
@@ -56,7 +74,7 @@
           </button>
         </div>
         <div class="image-info">
-          <div class="image-name">{{ image.origin_name }}</div>
+          <div class="image-name" :title="image.origin_name">{{ image.origin_name }}</div>
           <div class="image-meta">
             <span class="image-size">{{ formatFileSize(image.size) }}</span>
             <span class="image-type">{{ image.mimetype }}</span>
@@ -65,47 +83,48 @@
       </div>
     </div>
 
-    <!-- 右键菜单 -->
     <div v-if="contextMenu.show" class="context-menu" :style="{ left: contextMenu.x + 'px', top: contextMenu.y + 'px' }">
-      <div class="menu-item" @click="handleView(contextMenu.image)">
-        <i class="fa fa-eye"></i>
-        查看原图
-      </div>
-      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'url')">
-        <i class="fa fa-link"></i>
-        复制链接
-      </div>
-      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'html')">
-        <i class="fa fa-code"></i>
-        复制HTML
-      </div>
-      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'markdown')">
-        <i class="fa fa-file-text"></i>
-        复制Markdown
-      </div>
-      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'bbcode')">
-        <i class="fa fa-brackets"></i>
-        复制BBCode
-      </div>
+      <div class="menu-item" @click="handleView(contextMenu.image)"><i class="fa fa-eye"></i>查看原图</div>
+      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'url')"><i class="fa fa-link"></i>复制链接</div>
+      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'html')"><i class="fa fa-code"></i>复制HTML</div>
+      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'markdown')"><i class="fa fa-file-text"></i>复制Markdown</div>
+      <div class="menu-item" @click="handleCopyLink(contextMenu.image, 'bbcode')"><i class="fa fa-code"></i>复制BBCode</div>
+      <div class="menu-item" @click="openShare(contextMenu.image)"><i class="fa fa-share-alt"></i>分享</div>
+      <div class="menu-item" @click="openRename(contextMenu.image)"><i class="fa fa-edit"></i>重命名</div>
       <div class="menu-separator"></div>
-      <div class="menu-item delete" @click="handleDelete(contextMenu.image)">
-        <i class="fa fa-trash"></i>
-        删除图片
-      </div>
+      <div class="menu-item delete" @click="handleDelete(contextMenu.image)"><i class="fa fa-trash"></i>删除图片</div>
     </div>
 
-    <!-- 分页 -->
     <div class="pagination">
       <button class="page-btn" :disabled="currentPage === 1" @click="prevPage">
         <i class="fa fa-chevron-left"></i>
       </button>
       <span class="page-info">第 {{ currentPage }} 页，共 {{ totalPages }} 页（总计 {{ totalImages }} 张图片）</span>
-      <button class="page-btn" :disabled="currentPage === totalPages" @click="nextPage">
+      <button class="page-btn" :disabled="currentPage >= totalPages" @click="nextPage">
         <i class="fa fa-chevron-right"></i>
       </button>
     </div>
 
-    <!-- 页内最大化预览（不新开标签页） -->
+    <div v-if="renameOpen" class="rename-overlay" @click.self="renameOpen = false">
+      <div class="rename-dialog" role="dialog" aria-modal="true">
+        <h3 class="rename-title">重命名图片</h3>
+        <input v-model="renameValue" class="rename-input" type="text" maxlength="255" @keyup.enter="submitRename" />
+        <div class="rename-actions">
+          <button type="button" class="btn-cancel" @click="renameOpen = false">取消</button>
+          <button type="button" class="btn-save" :disabled="renameSaving" @click="submitRename">
+            {{ renameSaving ? '保存中…' : '保存' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <ShareDialog
+      v-if="shareTarget"
+      :image-id="shareTarget.id"
+      :image-name="shareTarget.origin_name"
+      @close="shareTarget = null"
+    />
+
     <ImagePreviewModal
       v-if="preview.show"
       :url="preview.url"
@@ -120,178 +139,229 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { imageAPI } from '../../api'
 import PageLayout from '../admin/PageLayout.vue'
 import ImagePreviewModal from '../common/ImagePreviewModal.vue'
+import ShareDialog from '../common/ShareDialog.vue'
 import { useMessage } from '../../composables/useMessage'
 
-// 响应式数据
+const PAGE_SIZE = 20
 const searchKeyword = ref('')
-const selectedFilter = ref('all')
+const appliedKeyword = ref('')
 const currentPage = ref(1)
 const totalPages = ref(1)
 const loading = ref(false)
+const batchDeleting = ref(false)
+const images = ref<any[]>([])
+const totalImages = ref(0)
+const selectedIds = ref<Set<number>>(new Set())
 
 const { toast, confirm } = useMessage()
 
-// 图片数据
-const images = ref<any[]>([])
-const totalImages = ref(0)
+const contextMenu = ref({ show: false, x: 0, y: 0, image: null as any })
+const preview = ref({ show: false, url: '', name: '' })
+const shareTarget = ref<any>(null)
+const renameOpen = ref(false)
+const renameTarget = ref<any>(null)
+const renameValue = ref('')
+const renameSaving = ref(false)
 
-// 右键菜单
-const contextMenu = ref({
-  show: false,
-  x: 0,
-  y: 0,
-  image: null as any
-})
+const allPageSelected = computed(
+  () => images.value.length > 0 && images.value.every((i) => selectedIds.value.has(i.id))
+)
 
-// 页内预览
-const preview = ref({
-  show: false,
-  url: '',
-  name: ''
-})
-
-// 过滤后的图片
-const filteredImages = computed(() => {
-  let filtered = images.value
-
-  // 按搜索关键词过滤
-  if (searchKeyword.value) {
-    filtered = filtered.filter(img => 
-      img.origin_name.toLowerCase().includes(searchKeyword.value.toLowerCase())
-    )
-  }
-
-  return filtered
-})
-
-// 格式化文件大小
 const formatFileSize = (size: number) => {
-  if (size < 1) {
-    return (size * 1024).toFixed(2) + ' KB'
-  }
+  if (!size) return '0 KB'
+  if (size < 1) return (size * 1024).toFixed(2) + ' KB'
   return size.toFixed(2) + ' MB'
 }
 
-// 修复URL中的反斜杠问题
-const fixImageUrl = (url: string): string => {
-  if (!url) return ''
-  // 将反斜杠替换为正斜杠，确保URL格式正确
-  return url.replace(/\\/g, '/')
+const fixImageUrl = (url?: string): string => (url ? url.replace(/\\/g, '/') : '')
+
+/** 缩略图优先 thumbnail_url（后端可能不提供/已移除），失败回退原图 */
+const thumbSrc = (image: any) => fixImageUrl(image.links?.thumbnail_url || image.links?.url || '')
+const onThumbError = (e: Event, image: any) => {
+  const el = e.target as HTMLImageElement
+  const original = fixImageUrl(image.links?.url || '')
+  if (original && el.src !== new URL(original, window.location.href).href) {
+    el.src = original
+  }
 }
 
-// 加载图片列表
 const loadImages = async () => {
   loading.value = true
   try {
-    const response = await imageAPI.getImageList(currentPage.value, 20)
+    // 服务端搜索：keyword/search 参数传给后端；若后端尚未支持，返回后对本页再过滤兜底
+    const response = await imageAPI.getImageList(currentPage.value, PAGE_SIZE, appliedKeyword.value || undefined)
     if (response.data.status) {
-      images.value = response.data.data
-      // 使用服务端返回的 total 计算总页数
-      const total = (response.data as any).total || response.data.data.length
+      let list: any[] = Array.isArray(response.data.data) ? response.data.data : []
+      const total = (response.data as any).total ?? list.length
+      if (appliedKeyword.value) {
+        // 后端支持搜索时这一步无副作用；不支持时至少过滤当前页
+        const q = appliedKeyword.value.toLowerCase()
+        list = list.filter((img) => String(img.origin_name || '').toLowerCase().includes(q))
+      }
+      images.value = list
       totalImages.value = total
-      totalPages.value = Math.ceil(total / 20) || 1
+      totalPages.value = Math.max(1, Math.ceil(total / PAGE_SIZE))
+      // 清理已不在本页的选中项，避免误删看不见的图片
+      const pageIds = new Set(list.map((i) => i.id))
+      selectedIds.value = new Set([...selectedIds.value].filter((id) => pageIds.has(id)))
     }
-  } catch (error) {
-    console.error('加载图片列表失败:', error)
+  } catch (error: any) {
+    toast.error(error?.response?.data?.message || '加载图片列表失败')
   } finally {
     loading.value = false
   }
 }
 
-// 显示右键菜单
+const handleSearch = () => {
+  appliedKeyword.value = searchKeyword.value.trim()
+  currentPage.value = 1
+  loadImages()
+}
+
+const toggleSelect = (id: number) => {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = next
+}
+const toggleSelectPage = () => {
+  selectedIds.value = allPageSelected.value ? new Set() : new Set(images.value.map((i) => i.id))
+}
+
 const showContextMenu = (event: MouseEvent, image: any) => {
-  event.preventDefault()
-  contextMenu.value = {
-    show: true,
-    x: event.clientX,
-    y: event.clientY,
-    image
-  }
+  contextMenu.value = { show: true, x: event.clientX, y: event.clientY, image }
 }
+const hideContextMenu = () => { contextMenu.value.show = false }
 
-// 隐藏右键菜单
-const hideContextMenu = () => {
-  contextMenu.value.show = false
-}
-
-// 页面初始化
 onMounted(() => {
   loadImages()
-
-  // 添加全局点击事件来隐藏右键菜单
   document.addEventListener('click', hideContextMenu)
 })
+onUnmounted(() => document.removeEventListener('click', hideContextMenu))
 
-onUnmounted(() => {
-  document.removeEventListener('click', hideContextMenu)
-})
-
-// 搜索处理
-const handleSearch = () => {
-  // 搜索功能通过computed自动过滤
-  console.log('搜索关键词:', searchKeyword.value)
-}
-
-// 图片点击处理：当前页最大化预览
-const handleImageClick = (image: any) => {
-  handleView(image)
-}
-
-// 查看图片：页内浮层最大化预览，可关闭，不新开标签页
 const handleView = (image: any) => {
-  preview.value = {
-    show: true,
-    url: fixImageUrl(image.links?.url || ''),
-    name: image.origin_name || ''
+  hideContextMenu()
+  preview.value = { show: true, url: fixImageUrl(image.links?.url || ''), name: image.origin_name || '' }
+}
+
+// 链接生成带转义，避免文件名注入 HTML/Markdown
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const escapeMd = (s: string) => s.replace(/([\\[\]])/g, '\\$1')
+
+function buildLink(image: any, type: string): string {
+  const url = fixImageUrl(image.links?.url || '')
+  const name = String(image.origin_name || 'image')
+  switch (type) {
+    case 'html': return `<img src="${escapeHtml(url)}" alt="${escapeHtml(name)}" title="${escapeHtml(name)}" />`
+    case 'markdown': return `![${escapeMd(name)}](${url})`
+    case 'bbcode': return `[img]${url}[/img]`
+    default: return url
   }
 }
 
-// 复制链接
-const handleCopyLink = (image: any, linkType: string = 'url') => {
-  const link = fixImageUrl(image.links[linkType] || image.links.url)
-  navigator.clipboard.writeText(link).then(() => {
+const handleCopyLink = async (image: any, linkType: string = 'url') => {
+  hideContextMenu()
+  const link = buildLink(image, linkType)
+  try {
+    await navigator.clipboard.writeText(link)
     toast.success('链接已复制到剪贴板！')
-  }).catch(() => {
-    // 降级方案
-    const textArea = document.createElement('textarea')
-    textArea.value = link
-    document.body.appendChild(textArea)
-    textArea.select()
+  } catch {
+    const ta = document.createElement('textarea')
+    ta.value = link
+    document.body.appendChild(ta)
+    ta.select()
     document.execCommand('copy')
-    document.body.removeChild(textArea)
+    document.body.removeChild(ta)
     toast.success('链接已复制到剪贴板！')
-  })
+  }
 }
 
-// 删除图片
-const handleDelete = async (image: any) => {
-  const confirmed = await confirm.danger(`确定要删除图片 "${image.origin_name}" 吗？此操作不可恢复。`, '删除图片')
-  if (!confirmed) {
+const openShare = (image: any) => {
+  hideContextMenu()
+  shareTarget.value = image
+}
+
+const openRename = (image: any) => {
+  hideContextMenu()
+  renameTarget.value = image
+  renameValue.value = image.origin_name || ''
+  renameOpen.value = true
+}
+
+const submitRename = async () => {
+  const img = renameTarget.value
+  const name = renameValue.value.trim()
+  if (!img || !name) {
+    toast.warning('名称不能为空')
     return
   }
+  renameSaving.value = true
+  try {
+    const res = await imageAPI.renameImage(img.id, name)
+    if (res.data?.status) {
+      toast.success('已重命名')
+      renameOpen.value = false
+      await loadImages()
+    } else {
+      toast.error(res.data?.message || '重命名失败')
+    }
+  } catch (e: any) {
+    toast.error(e?.response?.data?.message || e?.response?.data?.error || '重命名失败')
+  } finally {
+    renameSaving.value = false
+  }
+}
 
+const handleDelete = async (image: any) => {
+  hideContextMenu()
+  const confirmed = await confirm.danger(`确定要删除图片 "${image.origin_name}" 吗？此操作不可恢复。`, '删除图片')
+  if (!confirmed) return
   try {
     const response = await imageAPI.deleteImage(image.id)
     if (response.data.status) {
       toast.success('删除成功！')
-      loadImages() // 重新加载列表
+      // 本页删空且不是第一页时回退一页
+      if (images.value.length === 1 && currentPage.value > 1) currentPage.value--
+      await loadImages()
     } else {
       toast.error(`删除失败：${response.data.message}`)
     }
   } catch (error: any) {
-    console.error('删除图片失败:', error)
     toast.error(`删除失败，请重试：${error.response?.data?.message || error.message}`)
   }
 }
 
-// 分页处理
+const handleBatchDelete = async () => {
+  const ids = [...selectedIds.value]
+  if (!ids.length || batchDeleting.value) return
+  const confirmed = await confirm.danger(`确定要批量删除选中的 ${ids.length} 张图片吗？此操作不可恢复。`, '批量删除')
+  if (!confirmed) return
+  batchDeleting.value = true
+  try {
+    const res = await imageAPI.batchDeleteImages(ids)
+    if (res.data?.status) {
+      const failed: number[] = res.data.data?.failed_ids || []
+      toast.success(failed.length ? `已删除 ${ids.length - failed.length} 张，${failed.length} 张失败` : `已删除 ${ids.length} 张`)
+      selectedIds.value = new Set()
+      if (images.value.length === ids.length && currentPage.value > 1) currentPage.value--
+      await loadImages()
+    } else {
+      toast.error(res.data?.message || '批量删除失败')
+    }
+  } catch (e: any) {
+    toast.error(e?.response?.data?.message || '批量删除失败')
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
 const prevPage = () => {
   if (currentPage.value > 1) {
     currentPage.value--
     loadImages()
   }
 }
-
 const nextPage = () => {
   if (currentPage.value < totalPages.value) {
     currentPage.value++
@@ -299,6 +369,7 @@ const nextPage = () => {
   }
 }
 </script>
+
 
 <style scoped>
 .my-images {
@@ -599,4 +670,19 @@ const nextPage = () => {
     height: 120px;
   }
 }
+.batch-actions { display:flex; align-items:center; gap:14px; }
+.select-all { font-size:14px; color:#4b5563; display:inline-flex; gap:6px; align-items:center; cursor:pointer; }
+.batch-delete-btn { padding:8px 16px; background:#fff; color:#dc2626; border:1px solid #fecaca; border-radius:8px; cursor:pointer; font-size:14px; }
+.batch-delete-btn:disabled { opacity:.55; cursor:not-allowed; }
+.empty-state { text-align:center; color:#9ca3af; padding:48px 0; }
+.image-card.selected { outline:2px solid #3b82f6; outline-offset:-2px; }
+.select-checkbox { position:absolute; top:8px; left:8px; z-index:2; background:rgba(255,255,255,.9); border-radius:6px; padding:3px 5px; cursor:pointer; }
+.rename-overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:60; padding:16px; }
+.rename-dialog { background:#fff; border-radius:12px; padding:24px; width:100%; max-width:420px; }
+.rename-title { font-size:16px; font-weight:700; margin:0 0 14px; color:#1f2937; }
+.rename-input { width:100%; box-sizing:border-box; padding:10px 12px; border:1px solid #d1d5db; border-radius:8px; font-size:14px; }
+.rename-actions { display:flex; justify-content:flex-end; gap:10px; margin-top:18px; }
+.btn-cancel { padding:9px 18px; border:1px solid #d1d5db; background:#fff; border-radius:8px; cursor:pointer; }
+.btn-save { padding:9px 18px; border:none; background:#3b82f6; color:#fff; border-radius:8px; cursor:pointer; }
+.btn-save:disabled { opacity:.6; cursor:not-allowed; }
 </style> 

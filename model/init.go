@@ -3,9 +3,11 @@ package model
 import (
 	"Slink/utils"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 )
 
 // InitConfig 初始化配置表
@@ -49,32 +51,46 @@ func (r *SetupRequest) ResolvedAdminAccount() string {
 	return strings.TrimSpace(r.AdminEmail)
 }
 
-// CheckInitStatus 检查系统是否已初始化
-func CheckInitStatus() (*InitStatus, error) {
-	// 检查配置文件是否存在
-	configFile := "config/init.json"
-	if _, err := os.Stat(configFile); err == nil {
-		// 配置文件存在，读取初始化状态
-		data, err := os.ReadFile(configFile)
-		if err != nil {
-			return nil, err
-		}
+// ErrAlreadyInitialized 系统已初始化时重复 setup 的错误。
+var ErrAlreadyInitialized = errors.New("系统已经初始化，无法重复初始化")
 
-		var status InitStatus
-		if err := json.Unmarshal(data, &status); err != nil {
-			return nil, err
-		}
-		if status.AdminAccount == "" && status.AdminEmail != "" {
-			status.AdminAccount = status.AdminEmail
-		}
-
-		return &status, nil
+// hasAdminUser 当前 DB 中是否存在管理员。DB 未就绪/表不存在时返回 false。
+func hasAdminUser() bool {
+	if DB == nil {
+		return false
 	}
+	var count int64
+	if err := DB.Model(&User{}).Where("is_admin = ?", 1).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
 
-	// 配置文件不存在，返回未初始化状态
-	return &InitStatus{
-		IsInitialized: false,
-	}, nil
+// CheckInitStatus 检查系统是否已初始化。
+//
+// 双校验（任一为真即视为已初始化，fail-closed）：
+//  1. 数据库中存在管理员账号 —— 权威依据，init.json 丢失也无法重跑向导抢注；
+//  2. config/init.json 标记已初始化 —— DB 被换成空库时也不开放向导，
+//     需运维手动删除 init.json 才能重新初始化。
+//
+// 返回值不包含管理员账号名，避免未登录接口泄露。
+func CheckInitStatus() (*InitStatus, error) {
+	if hasAdminUser() {
+		return &InitStatus{IsInitialized: true}, nil
+	}
+	data, err := os.ReadFile("config/init.json")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &InitStatus{IsInitialized: false}, nil
+		}
+		return nil, err
+	}
+	var status InitStatus
+	if err := json.Unmarshal(data, &status); err != nil {
+		// init.json 损坏：fail-closed，拒绝开放向导（DB 有管理员时上面已返回）
+		return nil, fmt.Errorf("init.json 损坏，请手动修复或删除后重启: %w", err)
+	}
+	return &InitStatus{IsInitialized: status.IsInitialized}, nil
 }
 
 // SaveInitStatus 保存初始化状态
@@ -84,42 +100,57 @@ func SaveInitStatus(status *InitStatus) error {
 		return fmt.Errorf("创建配置目录失败: %w", err)
 	}
 
-	// 序列化状态
-	data, err := json.MarshalIndent(status, "", "  ")
+	// 不落盘管理员账号名，只存初始化标记
+	data, err := json.MarshalIndent(&InitStatus{IsInitialized: status.IsInitialized}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化初始化状态失败: %w", err)
 	}
 
 	// 写入配置文件
 	configFile := "config/init.json"
-	if err := os.WriteFile(configFile, data, 0644); err != nil {
+	if err := os.WriteFile(configFile, data, 0600); err != nil {
 		return fmt.Errorf("写入初始化状态失败: %w", err)
 	}
 
 	return nil
 }
 
+// setupMu 串行化初始化，防止并发两个 setup 请求各建一个管理员。
+var setupMu sync.Mutex
+
 // PerformInitialSetup 执行初始化设置
 func PerformInitialSetup(req *SetupRequest) error {
-	// 检查是否已经初始化
+	setupMu.Lock()
+	defer setupMu.Unlock()
+
+	// 检查是否已经初始化（DB 管理员 + init.json 双校验）
 	status, err := CheckInitStatus()
 	if err != nil {
 		return fmt.Errorf("检查初始化状态失败: %w", err)
 	}
-
 	if status.IsInitialized {
-		return fmt.Errorf("系统已经初始化，无法重复初始化")
+		return ErrAlreadyInitialized
 	}
 
-	// 初始化数据库
+	adminAccount := req.ResolvedAdminAccount()
+	if adminAccount == "" {
+		return fmt.Errorf("请提供站长登录账号 admin_account")
+	}
+	if err := utils.ValidatePassword(req.AdminPassword); err != nil {
+		return err
+	}
+	if req.DatabaseConfig == nil {
+		return fmt.Errorf("缺少数据库配置")
+	}
+
+	// 初始化数据库（切换到向导所选 DB）
 	if err := InitDBWithConfig(req.DatabaseConfig); err != nil {
 		return fmt.Errorf("初始化数据库失败: %w", err)
 	}
 
-	// 创建管理员账号
-	adminAccount := req.ResolvedAdminAccount()
-	if adminAccount == "" {
-		return fmt.Errorf("请提供站长登录账号 admin_account")
+	// 切换 DB 后再次校验：目标库里若已有管理员，拒绝再建（防指向现有库抢注）
+	if hasAdminUser() {
+		return ErrAlreadyInitialized
 	}
 
 	hashedPassword, err := utils.HashPassword(req.AdminPassword)
@@ -148,23 +179,17 @@ func PerformInitialSetup(req *SetupRequest) error {
 		return fmt.Errorf("创建管理员账号失败: %w", err)
 	}
 
-	// 保存数据库配置到环境文件
+	// 保存数据库配置到文件（含 DB 密码，0600）
 	if err := saveDatabaseConfig(req.DatabaseConfig); err != nil {
 		return fmt.Errorf("保存数据库配置失败: %w", err)
 	}
 
-	// 保存缓存配置
+	// 保存缓存配置（含 Redis 密码，0600）
 	if err := saveCacheConfig(req.CacheType, req.CachePath, req.RedisHost, req.RedisPort, req.RedisPassword, req.RedisDB); err != nil {
 		return fmt.Errorf("保存缓存配置失败: %w", err)
 	}
 
-	// 标记为已初始化
-	newStatus := &InitStatus{
-		IsInitialized: true,
-		AdminAccount:  adminAccount,
-	}
-
-	if err := SaveInitStatus(newStatus); err != nil {
+	if err := SaveInitStatus(&InitStatus{IsInitialized: true}); err != nil {
 		return fmt.Errorf("保存初始化状态失败: %w", err)
 	}
 
@@ -186,7 +211,7 @@ func saveDatabaseConfig(config *DBConfig) error {
 
 	// 写入配置文件
 	configFile := "config/database.json"
-	return os.WriteFile(configFile, data, 0644)
+	return os.WriteFile(configFile, data, 0600)
 }
 
 // LoadDatabaseConfigFromFile 从指定路径解析数据库配置（用于备份包校验，路径不受 cd 外约束）
@@ -242,7 +267,7 @@ func saveCacheConfig(cacheType, cachePath string, redisHost string, redisPort in
 
 	// 写入配置文件
 	configFile := "config/cache.json"
-	return os.WriteFile(configFile, data, 0644)
+	return os.WriteFile(configFile, data, 0600)
 }
 
 // LoadCacheConfig 加载缓存配置（支持Redis参数）

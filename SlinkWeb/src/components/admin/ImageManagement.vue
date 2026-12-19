@@ -61,7 +61,7 @@
           </div>
         </div>
         <div class="filter-stats-inline" v-if="!imageLoading">
-          共 <strong>{{ images.length }}</strong> · 筛选 <strong>{{ filteredImages.length }}</strong>
+          共 <strong>{{ totalImages }}</strong> · 本页筛选 <strong>{{ filteredImages.length }}</strong>（权限/策略/类型筛选作用于当前页）
         </div>
       </div>
 
@@ -71,7 +71,7 @@
         <span>加载中...</span>
       </div>
       <div v-else-if="filteredImages.length === 0" class="empty-state">
-        <i class="fa fa-images"></i>
+        <i class="fa fa-picture-o"></i>
         <span>暂无图片</span>
       </div>
       <div v-else class="images-grid">
@@ -129,7 +129,7 @@
         <button class="page-btn" :disabled="currentPage === 1" @click="prevPage">
           <i class="fa fa-chevron-left"></i>
         </button>
-        <span class="page-info">第 {{ currentPage }} 页，共 {{ totalPages }} 页</span>
+        <span class="page-info">第 {{ currentPage }} 页，共 {{ totalPages }} 页（总计 {{ totalImages }} 张）</span>
         <button class="page-btn" :disabled="currentPage === totalPages" @click="nextPage">
           <i class="fa fa-chevron-right"></i>
         </button>
@@ -188,7 +188,8 @@ const selectedStrategyId = ref<string>('all')
 const selectedMimeFilter = ref<string>('all')
 const sortOrder = ref<'created_desc' | 'created_asc' | 'size_desc' | 'size_asc'>('created_desc')
 const currentPage = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(60)
+const totalImages = ref(0)
 const imageLoading = ref(false)
 
 const renameOpen = ref(false)
@@ -237,18 +238,26 @@ const resolveDisplaySrc = (url: string): string => {
 const loadImages = async () => {
   imageLoading.value = true
   try {
-    const response = await adminAPI.getAllImages(1, 500)
+    // 服务端分页：只拉当前页，不再一次性拉前 500 张
+    const response = await adminAPI.getAllImages(
+      currentPage.value,
+      pageSize.value,
+      undefined,
+      imageSearchKeyword.value.trim() || undefined
+    )
     if (response.data?.status && Array.isArray(response.data.data)) {
+      totalImages.value = (response.data as any).total ?? response.data.data.length
       images.value = response.data.data.map((img: any) => {
         const perm = img.permission ?? img.Permission ?? 0
         const bytes = Number(img.size_bytes ?? img.SizeBytes ?? Math.round((img.size || 0) * 1024 * 1024)) || 0
         const rawUrl = img.links?.url || ''
+        const thumbUrl = img.links?.thumbnail_url || rawUrl
         return {
           id: img.id,
           name: img.origin_name || img.pathname || '',
           pathname: String(img.pathname || ''),
           url: fixImageUrl(rawUrl),
-          displaySrc: resolveDisplaySrc(rawUrl),
+          displaySrc: resolveDisplaySrc(thumbUrl),
           size: formatSize(bytes),
           sizeBytes: bytes,
           uploadDate: formatDate(img.created_at),
@@ -261,10 +270,11 @@ const loadImages = async () => {
       })
     } else {
       images.value = []
+      totalImages.value = 0
     }
-  } catch (e) {
-    console.error('加载图片列表失败:', e)
+  } catch {
     images.value = []
+    toast.error('加载图片列表失败')
   } finally {
     imageLoading.value = false
   }
@@ -297,17 +307,18 @@ const formatDate = (dateStr: string) => {
 
 const onImgError = (e: Event, image: AdminImage) => {
   const el = e.target as HTMLImageElement
-  if (el.dataset.fallback === '1') {
-    el.src = IMG_PLACEHOLDER
+  const stage = Number(el.dataset.fallback || 0)
+  el.dataset.fallback = String(stage + 1)
+  if (stage === 0 && image.url) {
+    el.src = resolveDisplaySrc(image.url)
     return
   }
-  el.dataset.fallback = '1'
   const path = (image.pathname || '').replace(/^static\//, '')
-  if (path) {
+  if (stage <= 1 && path) {
     el.src = resolveDisplaySrc(`/static/${path}`)
-  } else {
-    el.src = IMG_PLACEHOLDER
+    return
   }
+  el.src = IMG_PLACEHOLDER
 }
 
 const filteredImages = computed(() => {
@@ -365,29 +376,21 @@ const filteredImages = computed(() => {
 })
 
 const totalPages = computed(() =>
-  Math.max(1, Math.ceil(filteredImages.value.length / pageSize.value))
+  Math.max(1, Math.ceil(totalImages.value / pageSize.value))
 )
 
-const paginatedImages = computed(() => {
-  const start = (currentPage.value - 1) * pageSize.value
-  return filteredImages.value.slice(start, start + pageSize.value)
-})
+// images 已是服务端当前页，筛选/排序在本页内进行
+const paginatedImages = computed(() => filteredImages.value)
 
 const handleImageSearch = () => {
   currentPage.value = 1
+  loadImages()
 }
 
 watch([selectedImageFilter, selectedStrategyId, selectedMimeFilter, sortOrder], () => {
   currentPage.value = 1
 })
 
-watch(
-  () => filteredImages.value.length,
-  () => {
-    const tp = Math.max(1, Math.ceil(filteredImages.value.length / pageSize.value))
-    if (currentPage.value > tp) currentPage.value = tp
-  }
-)
 
 // 图片点击处理：当前页最大化预览，可关闭，不新开标签页
 const handleImageClick = (image: AdminImage) => {
@@ -453,12 +456,12 @@ const handleDelete = async (image: AdminImage) => {
     const response = await imageAPI.deleteImage(image.id)
     if (response.data?.status) {
       toast.success('删除成功！')
+      if (images.value.length === 1 && currentPage.value > 1) currentPage.value--
       await loadImages()
     } else {
       toast.error(`删除失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('删除图片失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`删除失败: ${errorMsg}`)
   }
@@ -468,12 +471,14 @@ const handleDelete = async (image: AdminImage) => {
 const prevPage = () => {
   if (currentPage.value > 1) {
     currentPage.value--
+    loadImages()
   }
 }
 
 const nextPage = () => {
   if (currentPage.value < totalPages.value) {
     currentPage.value++
+    loadImages()
   }
 }
 

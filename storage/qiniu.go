@@ -2,11 +2,10 @@ package storage
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io"
 	"mime/multipart"
-	"path/filepath"
+	"strings"
 
 	"github.com/qiniu/go-sdk/v7/auth/qbox"
 	"github.com/qiniu/go-sdk/v7/storage"
@@ -32,9 +31,9 @@ func NewQiniuStorage(cfg *Config) (*QiniuStorage, error) {
 		Scope: cfg.Bucket,
 	}
 
-	// 创建上传器
+	// 创建上传器（区域由策略 region 决定，默认华东）
 	upCfg := storage.Config{
-		Zone:          &storage.ZoneHuadong, // 根据实际情况选择区域
+		Zone:          qiniuZone(cfg.Region),
 		UseCdnDomains: false,
 		UseHTTPS:      cfg.UseSSL,
 	}
@@ -45,7 +44,7 @@ func NewQiniuStorage(cfg *Config) (*QiniuStorage, error) {
 
 	domain := cfg.Domain
 	if domain == "" {
-		domain = fmt.Sprintf("http://%s.qiniudn.com", cfg.Bucket)
+		domain = fmt.Sprintf("https://%s.qiniudn.com", cfg.Bucket)
 	}
 
 	return &QiniuStorage{
@@ -75,14 +74,16 @@ func (s *QiniuStorage) Upload(file *multipart.FileHeader, path string) (string, 
 	}
 
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 生成上传凭证
 	upToken := s.putPolicy.UploadToken(s.mac)
 
 	// 上传到七牛云
 	ret := storage.PutRet{}
-	err = s.uploader.Put(context.Background(), &ret, upToken, key, bytes.NewReader(data), int64(len(data)), nil)
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	err = s.uploader.Put(ctx, &ret, upToken, key, bytes.NewReader(data), int64(len(data)), &storage.PutExtra{MimeType: contentTypeForPath(key)})
 	if err != nil {
 		return "", fmt.Errorf("上传到七牛云失败: %w", err)
 	}
@@ -93,14 +94,16 @@ func (s *QiniuStorage) Upload(file *multipart.FileHeader, path string) (string, 
 // UploadBytes 上传字节数据
 func (s *QiniuStorage) UploadBytes(data []byte, filename string, path string) (string, error) {
 	// 构建完整路径
-	key := filepath.Join(s.config.BasePath, path)
+	key := objectKey(s.config.BasePath, path)
 
 	// 生成上传凭证
 	upToken := s.putPolicy.UploadToken(s.mac)
 
 	// 上传到七牛云
 	ret := storage.PutRet{}
-	err := s.uploader.Put(context.Background(), &ret, upToken, key, bytes.NewReader(data), int64(len(data)), nil)
+	ctx, cancel := uploadCtx()
+	defer cancel()
+	err := s.uploader.Put(ctx, &ret, upToken, key, bytes.NewReader(data), int64(len(data)), &storage.PutExtra{MimeType: contentTypeForPath(key)})
 	if err != nil {
 		return "", fmt.Errorf("上传到七牛云失败: %w", err)
 	}
@@ -126,7 +129,10 @@ func (s *QiniuStorage) GetURL(path string) string {
 func (s *QiniuStorage) Exists(path string) (bool, error) {
 	_, err := s.bucketMgr.Stat(s.bucket, path)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }
@@ -139,3 +145,22 @@ func (s *QiniuStorage) GetSize(path string) (int64, error) {
 	}
 	return fileInfo.Fsize, nil
 }
+
+// qiniuZone 按策略 region 映射七牛区域（支持中文名与 z0/z1/z2/na0/as0 代码）
+func qiniuZone(region string) *storage.Zone {
+	switch strings.ToLower(strings.TrimSpace(region)) {
+	case "huabei", "z1", "华北":
+		return &storage.ZoneHuabei
+	case "huanan", "z2", "华南":
+		return &storage.ZoneHuanan
+	case "beimei", "na0", "北美":
+		return &storage.ZoneBeimei
+	case "xinjiapo", "as0", "新加坡":
+		return &storage.ZoneXinjiapo
+	default:
+		return &storage.ZoneHuadong
+	}
+}
+
+// Close 七牛客户端无长连接需释放
+func (s *QiniuStorage) Close() error { return nil }

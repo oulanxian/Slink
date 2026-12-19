@@ -1,0 +1,46 @@
+# Slink 裸机 systemd unit 示例（单二进制 + SQLite + 内存缓存）
+#
+# 安装：
+#   sudo useradd --system --home /opt/slink --shell /usr/sbin/nologin slink
+#   sudo mkdir -p /opt/slink/{config,data,static,SlinkWeb}
+#   # 把 slink 二进制与 SlinkWeb/dist 放进 /opt/slink（在开发机/CI 构建，
+#   # 别在 1核1G 小鸡上编：pnpm build + go build 都吃内存）
+#   sudo cp deploy/slink.env.example /opt/slink/slink.env  # 改掉 JWT 密钥占位
+#   sudo chmod 600 /opt/slink/slink.env
+#   sudo chown -R slink:slink /opt/slink
+#   sudo cp deploy/slink.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now slink
+#   # 浏览器经 nginx 域名或 SSH 隧道打开页面完成初始化向导：
+#   #   数据库选 sqlite，路径填 /opt/slink/data/data.db（持久化绝对路径，
+#   #   不要用默认相对路径 data.db）；缓存选内存。
+#   #   完成后后台把默认存储策略 URL 改为 https://你的域名/static。
+#
+# 注意 WorkingDirectory 不能改：后端按相对路径找 config/ static/ SlinkWeb/dist。
+
+[Unit]
+Description=Slink image hosting
+After=network.target
+
+[Service]
+Type=simple
+User=slink
+Group=slink
+WorkingDirectory=/opt/slink
+EnvironmentFile=/opt/slink/slink.env
+ExecStart=/opt/slink/slink
+Restart=on-failure
+RestartSec=3
+
+# 资源护栏（1GB 小鸡与其它服务共存，按需调整）
+MemoryMax=384M
+Environment=GOMEMLIMIT=256MiB
+
+# 基本加固
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/slink/config /opt/slink/data /opt/slink/static
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

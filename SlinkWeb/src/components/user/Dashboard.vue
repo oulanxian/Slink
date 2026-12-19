@@ -74,7 +74,7 @@
         
         <router-link to="/admin/images" class="action-card">
           <div class="action-icon">
-            <i class="fa fa-images text-green-500"></i>
+            <i class="fa fa-picture-o text-green-500"></i>
           </div>
           <div class="action-content">
             <h3>我的图片</h3>
@@ -153,13 +153,11 @@ const fetchDashboardData = async () => {
   loading.value = true
   try {
     const response = await userAPI.getDashboardData()
-    if (response.data.status === 'success') {
+    if (response.data.status) {
       dashboardData.value = response.data.data.dashboard
     } else {
-      console.error('获取仪表盘数据失败:', response.data.message)
     }
   } catch (error) {
-    console.error('获取仪表盘数据失败:', error)
   } finally {
     loading.value = false
   }

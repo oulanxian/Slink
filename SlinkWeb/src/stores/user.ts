@@ -39,53 +39,45 @@ export const useUserStore = defineStore('user', () => {
   const userAccount = computed(() => userInfo.value?.account || '')
   
   // 系统配置相关计算属性
-  const isEmailVerificationEnabled = computed(() => {
-    const emailVerifyConfig = systemConfig.value.find(config => config.ConfigKey === 'email_verify')
-    return emailVerifyConfig?.Value === 'true'
-  })
   
   const isRegisterEnabled = computed(() => {
-    const registerConfig = systemConfig.value.find(config => config.ConfigKey === 'enable_register')
-    return registerConfig?.Value === 'true'
+    const v = configValue('enable_register')
+    return v === 'true' || v === '1'
   })
   
-  const isGalleryEnabled = computed(() => {
-    const galleryConfig = systemConfig.value.find(config => config.ConfigKey === 'enable_gallery')
-    return galleryConfig?.Value === 'true'
-  })
   
-  const isApiEnabled = computed(() => {
-    const apiConfig = systemConfig.value.find(config => config.ConfigKey === 'enable_api')
-    return apiConfig?.Value === 'true'
-  })
   
-  const isGuestUploadEnabled = computed(() => {
-    const guestUploadConfig = systemConfig.value.find(config => config.ConfigKey === 'guest_upload')
-    return guestUploadConfig?.Value === 'true'
-  })
   
+  // base_config 可能是 [{ConfigKey,Value}] 数组，也可能是 {key: value} 对象，统一读取
+  const configValue = (key: string): string => {
+    const raw: any = systemConfig.value as any
+    if (Array.isArray(raw)) {
+      const hit = raw.find((c: any) => c.ConfigKey === key || c.config_key === key || c.key === key)
+      return hit ? String(hit.Value ?? hit.value ?? '') : ''
+    }
+    if (raw && typeof raw === 'object' && key in raw) return String(raw[key] ?? '')
+    return ''
+  }
+  const siteName = computed(() => configValue('app_name') || '个人图床')
+  const siteNotice = computed(() => configValue('site_notice'))
+  const siteDescription = computed(() => configValue('site_description'))
+  const icpNo = computed(() => configValue('icp_no'))
+
   const defaultStorageGB = computed(() => {
-    const storageConfig = systemConfig.value.find(config => config.ConfigKey === 'default_storage_gb')
-    return storageConfig?.Value ? parseInt(storageConfig.Value) : 5
+    const v = parseInt(configValue('default_storage_gb'), 10)
+    return Number.isFinite(v) && v > 0 ? v : 0
   })
 
   // 从本地存储恢复token
   const initUserFromStorage = () => {
-    console.log('尝试从localStorage恢复token...')
     const token = localStorage.getItem('token')
-    console.log('localStorage中的token:', token ? '存在' : '不存在')
     
     if (token) {
       // 从localStorage恢复token，但需要重新获取用户信息来确保权限状态正确
-      console.log('设置临时用户信息（仅token）')
       userInfo.value = { token } as UserInfo
       isLoggedIn.value = true
-      console.log('从 localStorage 恢复token完成')
-      console.log('临时userInfo:', userInfo.value)
-      console.log('临时isLoggedIn:', isLoggedIn.value)
       return true
     } else {
-      console.log('localStorage中没有找到token')
       return false
     }
   }
@@ -125,34 +117,35 @@ export const useUserStore = defineStore('user', () => {
       
       return response.data
     } catch (error: any) {
-      console.error('Login error:', error)
       throw error
     } finally {
       isLoading.value = false
     }
   }
 
-  // 注册
-  const register = async (email: string, password: string, name: string, verificationCode: string): Promise<ApiResponse<UserInfo>> => {
+  // 注册（与后端 /api/register 字段对齐：username/name/password）
+  const register = async (username: string, password: string, name?: string): Promise<ApiResponse<UserInfo>> => {
     isLoading.value = true
     try {
-      const response = await http.post<ApiResponse<UserInfo>>('/api/register', {
-        email,
-        password,
-        name,
-        verification_code: verificationCode
+      const response = await http.post<ApiResponse<any>>('/api/register', {
+        username,
+        name: name || username,
+        password
       })
-      
-      if (response.data.status) {
-        userInfo.value = response.data.data
+      if (response.data.status && response.data.data?.token) {
+        const d = response.data.data
+        userInfo.value = {
+          user_id: d.user_id,
+          account: d.account,
+          name: d.name,
+          group_id: 1,
+          is_admin: !!d.is_admin,
+          token: d.token
+        } as UserInfo
         isLoggedIn.value = true
-        saveTokenToStorage(response.data.data.token)
+        saveTokenToStorage(d.token)
       }
-      
       return response.data
-    } catch (error: any) {
-      console.error('Register error:', error)
-      throw error
     } finally {
       isLoading.value = false
     }
@@ -168,25 +161,12 @@ export const useUserStore = defineStore('user', () => {
       }
       return response.data
     } catch (error: any) {
-      console.error('Get system info error:', error)
       throw error
     }
   }
 
 
 
-  // 发送验证码
-  const sendVerificationCode = async (email: string): Promise<ApiResponse<any>> => {
-    try {
-      const response = await http.post<ApiResponse<any>>('/api/auth/send-verification-code', {
-        email
-      })
-      return response.data
-    } catch (error: any) {
-      console.error('Send verification code error:', error)
-      throw error
-    }
-  }
 
   // 直接设置登录数据（用于注册后自动登录）
   const setLoginData = (token: string, userId: number, account: string, name: string) => {
@@ -217,14 +197,11 @@ export const useUserStore = defineStore('user', () => {
       return { status: true, message: 'cached', data: userInfo.value }
     }
     try {
-      console.log('开始获取用户信息...')
       const response = await http.get<any>('/api/user/info')
-      console.log('API完整响应:', JSON.stringify(response.data, null, 2))
 
       if (response.data.status) {
         // 后端返回的数据结构是嵌套的，需要提取user对象
         const userData = response.data.data.user
-        console.log('提取的用户数据:', JSON.stringify(userData, null, 2))
 
         // 构建userInfo对象，保留token
         const currentToken = userInfo.value?.token || localStorage.getItem('token') || ''
@@ -238,22 +215,14 @@ export const useUserStore = defineStore('user', () => {
           token: currentToken
         }
 
-        console.log('构建的新userInfo:', JSON.stringify(newUserInfo, null, 2))
         userInfo.value = newUserInfo
         lastUserInfoAt.value = Date.now()
 
         isLoggedIn.value = true
-        console.log('用户信息设置完成')
-        console.log('当前userInfo:', JSON.stringify(userInfo.value, null, 2))
-        console.log('当前isLoggedIn:', isLoggedIn.value)
-        console.log('当前isAdmin计算属性:', isAdmin.value)
-        console.log('userInfo.is_admin直接访问:', userInfo.value?.is_admin)
       } else {
-        console.log('API返回失败状态:', response.data.message)
       }
       return response.data
     } catch (error: any) {
-      console.error('获取用户信息失败:', error)
       throw error
     }
   }
@@ -269,7 +238,6 @@ export const useUserStore = defineStore('user', () => {
       }
       return response.data
     } catch (error: any) {
-      console.error('Update user info error:', error)
       throw error
     }
   }
@@ -290,17 +258,17 @@ export const useUserStore = defineStore('user', () => {
     userAccount,
     
     // 系统配置相关计算属性
-    isEmailVerificationEnabled,
     isRegisterEnabled,
-    isGalleryEnabled,
-    isApiEnabled,
-    isGuestUploadEnabled,
+    siteName,
+    siteNotice,
+    siteDescription,
+    icpNo,
+    configValue,
     defaultStorageGB,
     
     // 方法
     login,
     register,
-    sendVerificationCode,
     logout,
     setLoginData,
     getUserInfo,

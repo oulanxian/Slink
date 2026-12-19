@@ -145,10 +145,8 @@ const loadUsers = async () => {
     const response = await adminAPI.getAllUsers()
     if (response.data.status) {
       users.value = response.data.data
-      console.log('用户数据:', users.value)
     }
   } catch (error) {
-    console.error('加载用户列表失败:', error)
   } finally {
     loading.value = false
   }
@@ -182,7 +180,6 @@ onMounted(() => {
 
 // 搜索处理
 const handleSearch = () => {
-  console.log('搜索关键词:', searchKeyword.value)
 }
 
 // 详细处理
@@ -216,7 +213,6 @@ const handleDelete = async (user: any) => {
       toast.error(`删除失败: ${response.data.message}`)
     }
   } catch (error: any) {
-    console.error('删除用户失败:', error)
     toast.error(`删除失败: ${error.response?.data?.message || error.message}`)
   }
 }

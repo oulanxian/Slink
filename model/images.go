@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -12,22 +13,22 @@ type Images struct {
 	ID          uint      `gorm:"primaryKey;autoIncrement;comment:图片ID"`
 	UserID      uint      `gorm:"not null;comment:上传用户ID"`
 	GroupID     uint      `gorm:"not null;comment:所属用户组ID"`
-	StrategyID  uint      `gorm:"not null;comment:使用的存储策略ID"`
+	StrategyID  uint      `gorm:"not null;index:idx_images_strategy_path,priority:1;comment:使用的存储策略ID"`
 	ImageKey    string    `gorm:"not null;column:image_key;comment:图片唯一标识符"`
-	Path        string    `gorm:"not null;comment:图片存储路径"`
+	Path        string    `gorm:"not null;index:idx_images_strategy_path,priority:2;comment:图片存储路径"`
 	Name        string    `gorm:"not null;comment:图片文件名"`
 	OriginName  string    `gorm:"not null;comment:原始文件名"`
 	Size        int64     `gorm:"not null;comment:文件大小(字节)"`
 	Mimetype    string    `gorm:"not null;comment:MIME类型"`
 	Extension   string    `gorm:"not null;comment:文件扩展名"`
-	Md5         string    `gorm:"not null;comment:文件MD5值"`
+	Md5         string    `gorm:"not null;index:idx_images_md5;comment:文件MD5值"`
 	SHA1        string    `gorm:"not null;comment:文件SHA1值"`
 	Width       int64     `gorm:"not null;comment:图片宽度"`
 	Height      int64     `gorm:"not null;comment:图片高度"`
 	Permissions uint      `gorm:"not null;default:0;comment:访问权限 0-公开 1-私有"`
 	IsUnhealthy uint      `gorm:"not null;default:0;comment:是否不健康 0-否 1-是"`
 	UploadIp    string    `gorm:"not null;comment:上传IP地址"`
-	RefImageID  *uint     `gorm:"comment:引用图片ID(MD5去重，指向原始图片)"`
+	RefImageID  *uint     `gorm:"index:idx_images_ref;comment:引用图片ID(MD5去重，指向原始图片)"`
 	CreatedAt   time.Time `gorm:"autoCreateTime;comment:创建时间"`
 	UpdatedAt   time.Time `gorm:"autoUpdateTime;comment:更新时间"`
 }
@@ -199,13 +200,37 @@ func GetImageByMD5(db *gorm.DB, md5 string) (*Images, error) {
 	return &image, nil
 }
 
+// applyImageKeyword 服务端搜索：按 origin_name/name/path 模糊匹配。
+// 用 '!' 作 LIKE 转义符（兼容 SQLite/MySQL/PostgreSQL/SQLServer，
+// 避免反斜杠在各库字符串字面量中的差异）；LOWER 两边统一大小写行为
+// （PG 的 LIKE 区分大小写，SQLite/MySQL 视排序规则而定）。
+func applyImageKeyword(db *gorm.DB, keyword string) *gorm.DB {
+	keyword = strings.TrimSpace(keyword)
+	if keyword == "" {
+		return db
+	}
+	esc := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword)
+	pattern := "%" + esc + "%"
+	return db.Where(
+		"(LOWER(origin_name) LIKE LOWER(?) ESCAPE '!' OR LOWER(name) LIKE LOWER(?) ESCAPE '!' OR LOWER(path) LIKE LOWER(?) ESCAPE '!')",
+		pattern, pattern, pattern,
+	)
+}
+
 // GetImagesByUserIDPaginated 分页获取用户的图片列表
 func GetImagesByUserIDPaginated(db *gorm.DB, userID uint, page, limit int) ([]Images, int64, error) {
+	return GetImagesByUserIDPaginatedWithKeyword(db, userID, page, limit, "")
+}
+
+// GetImagesByUserIDPaginatedWithKeyword 分页+关键词搜索用户的图片列表（total 为过滤后总数）
+func GetImagesByUserIDPaginatedWithKeyword(db *gorm.DB, userID uint, page, limit int, keyword string) ([]Images, int64, error) {
 	var images []Images
 	var total int64
-	db.Model(&Images{}).Where("user_id = ?", userID).Count(&total)
+	if err := applyImageKeyword(db.Model(&Images{}).Where("user_id = ?", userID), keyword).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
 	offset := (page - 1) * limit
-	err := db.Where("user_id = ?", userID).
+	err := applyImageKeyword(db.Where("user_id = ?", userID), keyword).
 		Order("created_at DESC").
 		Offset(offset).
 		Limit(limit).
@@ -215,11 +240,18 @@ func GetImagesByUserIDPaginated(db *gorm.DB, userID uint, page, limit int) ([]Im
 
 // GetAllImagesPaginated 分页获取所有图片（管理员）
 func GetAllImagesPaginated(db *gorm.DB, page, limit int) ([]Images, int64, error) {
+	return GetAllImagesPaginatedWithKeyword(db, page, limit, "")
+}
+
+// GetAllImagesPaginatedWithKeyword 分页+关键词搜索所有图片（管理员，total 为过滤后总数）
+func GetAllImagesPaginatedWithKeyword(db *gorm.DB, page, limit int, keyword string) ([]Images, int64, error) {
 	var images []Images
 	var total int64
-	db.Model(&Images{}).Count(&total)
+	if err := applyImageKeyword(db.Model(&Images{}), keyword).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
 	offset := (page - 1) * limit
-	err := db.Order("created_at DESC").Offset(offset).Limit(limit).Find(&images).Error
+	err := applyImageKeyword(db, keyword).Order("created_at DESC").Offset(offset).Limit(limit).Find(&images).Error
 	return images, total, err
 }
 
@@ -249,5 +281,13 @@ func GetTodayImageCountByUserIDWithTimezone(db *gorm.DB, userID uint, timezone *
 	err := db.Model(&Images{}).
 		Where("user_id = ? AND created_at >= ? AND created_at < ?", userID, todayStart, tomorrowStart).
 		Count(&count).Error
+	return count, err
+}
+
+// CountImagesByPathAndStrategy 统计同一存储策略下引用同一物理路径的记录数
+// （删除图片时判断物理文件是否还有其它记录引用）
+func CountImagesByPathAndStrategy(db *gorm.DB, strategyID uint, path string) (int64, error) {
+	var count int64
+	err := db.Model(&Images{}).Where("strategy_id = ? AND path = ?", strategyID, path).Count(&count).Error
 	return count, err
 }

@@ -3,8 +3,10 @@ package api
 import (
 	"Slink/model"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -170,11 +172,41 @@ func GetStrategies(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+var knownStorageTypes = map[string]bool{
+	"local": true, "s3": true, "oss": true, "cos": true, "qiniu": true,
+	"upyun": true, "minio": true, "sftp": true, "ftp": true, "webdav": true,
+}
+
+var knownStrategyKeys = map[string]bool{
+	"1": true, "2": true, "3": true, "4": true, "5": true,
+	"6": true, "7": true, "8": true, "9": true, "10": true,
+}
+
+// validateStrategyRequest 校验策略 key 与 storage_type，避免存入无法识别的类型后
+// 上传时静默回退本地存储
+func validateStrategyRequest(req *StrategyRequest) error {
+	if !knownStrategyKeys[strings.TrimSpace(req.Key)] {
+		if st, _ := req.Configs["storage_type"].(string); !knownStorageTypes[strings.ToLower(strings.TrimSpace(st))] {
+			return fmt.Errorf("未知的存储策略类型（key=%q, storage_type=%q）", req.Key, st)
+		}
+	}
+	if st, ok := req.Configs["storage_type"].(string); ok && strings.TrimSpace(st) != "" &&
+		!knownStorageTypes[strings.ToLower(strings.TrimSpace(st))] {
+		return fmt.Errorf("不支持的存储类型: %q", st)
+	}
+	return nil
+}
+
 // CreateStrategy 创建存储策略
 func CreateStrategy(c *gin.Context) {
 	var request StrategyRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
+		return
+	}
+
+	if err := validateStrategyRequest(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -228,6 +260,11 @@ func UpdateStrategy(c *gin.Context) {
 	var request StrategyRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数错误: " + err.Error()})
+		return
+	}
+
+	if err := validateStrategyRequest(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 

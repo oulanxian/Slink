@@ -10,13 +10,20 @@ import (
 // InitMySQL 初始化MySQL数据库连接
 // 连接到MySQL数据库并创建数据库（如果不存在）
 func InitMySQL(config *DBConfig) (*gorm.DB, error) {
+	if err := validateDBConfig(config); err != nil {
+		return nil, err
+	}
+	charset := config.Charset
+	if charset == "" {
+		charset = "utf8mb4"
+	}
 	// 先连接MySQL服务器（不指定数据库）
-	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/?charset=%s&parseTime=True&loc=Local&multiStatements=true",
+	dsn := fmt.Sprintf("%s:%s@tcp(%s:%d)/?charset=%s&parseTime=True&loc=Local",
 		config.User,
 		config.Password,
 		config.Host,
 		config.Port,
-		config.Charset,
+		charset,
 	)
 
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
@@ -25,9 +32,10 @@ func InitMySQL(config *DBConfig) (*gorm.DB, error) {
 	}
 
 	// 创建数据库
+	// DBName/Charset 已过白名单校验，可安全拼接
 	createDBsql := fmt.Sprintf("CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET %s COLLATE utf8mb4_unicode_ci",
 		config.DBName,
-		config.Charset,
+		charset,
 	)
 	if err := db.Exec(createDBsql).Error; err != nil {
 		return nil, fmt.Errorf("创建数据库失败: %w", err)
@@ -47,7 +55,7 @@ func InitMySQL(config *DBConfig) (*gorm.DB, error) {
 		config.Host,
 		config.Port,
 		config.DBName,
-		config.Charset,
+		charset,
 	)
 
 	db, err = gorm.Open(mysql.Open(dsn), &gorm.Config{})

@@ -227,10 +227,8 @@ const loadSystemStats = async () => {
   loading.value = true
   try {
     const response = await adminAPI.getSystemStats()
-    console.log('系统统计API响应:', response)
     if (response.data && response.data.status) {
       const data = response.data.data
-      console.log('系统统计数据:', data)
 
       // 更新统计数据
       stats.value = {
@@ -271,10 +269,8 @@ const loadSystemStats = async () => {
         }
       }
     } else {
-      console.error('API返回失败:', response.data?.message)
     }
   } catch (error) {
-    console.error('加载系统统计失败:', error)
   } finally {
     loading.value = false
   }

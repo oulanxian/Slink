@@ -25,46 +25,6 @@
         
         <!-- 设置项列表 -->
         <div class="settings-list">
-          <!-- 画廊功能 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">是否启用画廊</div>
-              <div class="setting-description">
-                启用或关闭画廊功能，画廊只有已登录的用户可见，画廊中的图片均为所有用户公开的图片。
-              </div>
-            </div>
-            <div class="setting-control">
-              <label class="toggle-switch">
-                <input 
-                  type="checkbox" 
-                  v-model="settings.enableGallery"
-                  @change="handleSettingChange('enableGallery', $event)"
-                >
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-          </div>
-
-          <!-- 接口功能 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">是否启用接口</div>
-              <div class="setting-description">
-                启用或关闭接口功能，关闭后将无法通过接口上传图片、管理图片等操作。
-              </div>
-            </div>
-            <div class="setting-control">
-              <label class="toggle-switch">
-                <input 
-                  type="checkbox" 
-                  v-model="settings.enableApi"
-                  @change="handleSettingChange('enableApi', $event)"
-                >
-                <span class="toggle-slider"></span>
-              </label>
-            </div>
-          </div>
-
           <!-- 开放注册 -->
           <div class="setting-item">
             <div class="setting-info">
@@ -85,41 +45,45 @@
             </div>
           </div>
 
-          <!-- 游客上传 -->
+        </div>
+      </div>
+
+      <!-- 防盗链设置 -->
+      <div class="settings-section">
+        <h2 class="section-title">
+          <i class="fa fa-shield mr-2 text-primary"></i>
+          防盗链
+        </h2>
+        <div class="settings-list">
           <div class="setting-item">
             <div class="setting-info">
-              <div class="setting-title">是否允许游客上传</div>
-              <div class="setting-description">
-                启用或关闭游客上传功能；限额与允许类型等在「上传策略」页面配置。
-              </div>
+              <div class="setting-title">启用防盗链</div>
+              <div class="setting-description">开启后，仅允许下方域名列表中的站点引用本站图片（按 Referer 判断）。</div>
             </div>
             <div class="setting-control">
               <label class="toggle-switch">
-                <input 
-                  type="checkbox" 
-                  v-model="settings.allowGuestUpload"
-                  @change="handleSettingChange('allowGuestUpload', $event)"
-                >
+                <input type="checkbox" v-model="settings.enableAntihotlink">
                 <span class="toggle-slider"></span>
               </label>
             </div>
           </div>
-
-          <!-- 账号验证 -->
           <div class="setting-item">
             <div class="setting-info">
-              <div class="setting-title">账号验证</div>
-              <div class="setting-description">
-                是否强制用户验证邮箱，开启后用户必须经过验证邮箱后才能上传图片，请确保邮件配置正常。
-              </div>
+              <div class="setting-title">允许引用的域名</div>
+              <div class="setting-description">逗号分隔，如 example.com,www.example.com；启用防盗链时不能为空。</div>
+            </div>
+            <div class="setting-control">
+              <input type="text" v-model="settings.antihotlinkDomains" class="text-input" placeholder="example.com,www.example.com">
+            </div>
+          </div>
+          <div class="setting-item">
+            <div class="setting-info">
+              <div class="setting-title">允许空 Referer</div>
+              <div class="setting-description">直接在浏览器打开图片链接时 Referer 为空；关闭后直链打开也会被拦截。</div>
             </div>
             <div class="setting-control">
               <label class="toggle-switch">
-                <input 
-                  type="checkbox" 
-                  v-model="settings.requireEmailVerification"
-                  @change="handleSettingChange('requireEmailVerification', $event)"
-                >
+                <input type="checkbox" v-model="settings.antihotlinkAllowEmpty">
                 <span class="toggle-slider"></span>
               </label>
             </div>
@@ -150,25 +114,6 @@
                 @input="handleSettingChange('appName', $event)"
                 class="text-input"
                 placeholder="输入应用名称"
-              >
-            </div>
-          </div>
-
-          <!-- 应用版本 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">应用程序版本</div>
-              <div class="setting-description">
-                当前应用程序的版本号
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.appVersion"
-                @input="handleSettingChange('appVersion', $event)"
-                class="text-input"
-                placeholder="1.0.0"
               >
             </div>
           </div>
@@ -221,25 +166,6 @@
             </div>
           </div>
 
-          <!-- SEO关键词 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">SEO关键词</div>
-              <div class="setting-description">
-                网站的关键词，用逗号分隔，用于SEO优化
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.siteKeywords"
-                @input="handleSettingChange('siteKeywords', $event)"
-                class="text-input"
-                placeholder="关键词1,关键词2,关键词3"
-              >
-            </div>
-          </div>
-
           <!-- 站点通知 -->
           <div class="setting-item">
             <div class="setting-info">
@@ -283,153 +209,8 @@
                 v-model="settings.userInitialCapacity"
                 @input="handleSettingChange('userInitialCapacity', $event)"
                 class="text-input"
-                placeholder="5120000"
+                placeholder="5368709120"
                 min="0"
-              >
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 邮箱服务配置 -->
-      <div class="settings-section">
-        <h2 class="section-title">
-          <i class="fa fa-envelope mr-2 text-primary"></i>
-          邮箱服务配置
-        </h2>
-
-        <div class="mail-config-section">
-          <!-- SMTP主机 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">SMTP主机</div>
-              <div class="setting-description">
-                SMTP服务器地址
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.mailConfig.mailers.smtp.host"
-                @input="handleSettingChange('mailHost', $event)"
-                class="text-input"
-                placeholder="smtp.example.com"
-              >
-            </div>
-          </div>
-
-          <!-- SMTP端口 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">SMTP端口</div>
-              <div class="setting-description">
-                SMTP服务器端口
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.mailConfig.mailers.smtp.port"
-                @input="handleSettingChange('mailPort', $event)"
-                class="text-input"
-                placeholder="587"
-              >
-            </div>
-          </div>
-
-          <!-- SMTP用户名 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">SMTP用户名</div>
-              <div class="setting-description">
-                SMTP认证用户名
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.mailConfig.mailers.smtp.username"
-                @input="handleSettingChange('mailUsername', $event)"
-                class="text-input"
-                placeholder="your-email@example.com"
-              >
-            </div>
-          </div>
-
-          <!-- SMTP密码 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">SMTP密码</div>
-              <div class="setting-description">
-                SMTP认证密码
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="password"
-                v-model="settings.mailConfig.mailers.smtp.password"
-                @input="handleSettingChange('mailPassword', $event)"
-                class="text-input"
-                placeholder="输入密码"
-              >
-            </div>
-          </div>
-
-          <!-- 加密方式 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">加密方式</div>
-              <div class="setting-description">
-                SMTP连接的加密方式
-              </div>
-            </div>
-            <div class="setting-control">
-              <select
-                v-model="settings.mailConfig.mailers.smtp.encryption"
-                @change="handleSettingChange('mailEncryption', $event)"
-                class="select-input"
-              >
-                <option value="tls">TLS</option>
-                <option value="ssl">SSL</option>
-                <option value="none">无</option>
-              </select>
-            </div>
-          </div>
-
-          <!-- 发件人地址 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">发件人地址</div>
-              <div class="setting-description">
-                发送邮件的发件人邮箱地址
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="email"
-                v-model="settings.mailConfig.from.address"
-                @input="handleSettingChange('mailFromAddress', $event)"
-                class="text-input"
-                placeholder="noreply@example.com"
-              >
-            </div>
-          </div>
-
-          <!-- 发件人名称 -->
-          <div class="setting-item">
-            <div class="setting-info">
-              <div class="setting-title">发件人名称</div>
-              <div class="setting-description">
-                发送邮件的发件人显示名称
-              </div>
-            </div>
-            <div class="setting-control">
-              <input
-                type="text"
-                v-model="settings.mailConfig.from.name"
-                @input="handleSettingChange('mailFromName', $event)"
-                class="text-input"
-                placeholder="Slink Pro"
               >
             </div>
           </div>
@@ -531,77 +312,33 @@ import { isAxiosError } from 'axios'
 const originalSettings = reactive({
   // 功能开关设置
   enableRegister: false,
-  enableGallery: false,
-  enableApi: true,
-  allowGuestUpload: false,
-  requireEmailVerification: false,
   // 应用信息设置
-  appName: 'Slink Pro',
-  appVersion: '1.0.0',
-  icpNo: '5',
+  appName: '个人图床',
+  icpNo: '',
   // 站点信息设置
-  siteDescription: 'Slink Pro, Your photo album on the cloud.',
-  siteKeywords: 'Slink Pro,slink,丝灵图床',
-  siteNotice: 'Welcome to Slink Pro!',
+  siteDescription: '',
+  siteNotice: '',
   // 用户设置
-  userInitialCapacity: '5120000.00',
-  // 邮件配置
-  mailConfig: {
-    mailers: {
-      smtp: {
-        host: 'smtp.mailgun.org',
-        port: '587',
-        username: null,
-        password: null,
-        encryption: 'tls',
-        timeout: '10',
-        transport: 'smtp'
-      }
-    },
-    from: {
-      address: null,
-      name: null
-    },
-    default: 'smtp'
-  }
+  userInitialCapacity: '5368709120',
+  enableAntihotlink: false,
+  antihotlinkDomains: '',
+  antihotlinkAllowEmpty: true
 })
 
 const settings = reactive({
   // 功能开关设置
   enableRegister: false,
-  enableGallery: false,
-  enableApi: true,
-  allowGuestUpload: false,
-  requireEmailVerification: false,
   // 应用信息设置
-  appName: 'Slink Pro',
-  appVersion: '1.0.0',
-  icpNo: '5',
+  appName: '个人图床',
+  icpNo: '',
   // 站点信息设置
-  siteDescription: 'Slink Pro, Your photo album on the cloud.',
-  siteKeywords: 'Slink Pro,slink,丝灵图床',
-  siteNotice: 'Welcome to Slink Pro!',
+  siteDescription: '',
+  siteNotice: '',
   // 用户设置
-  userInitialCapacity: '5120000.00',
-  // 邮件配置
-  mailConfig: {
-    mailers: {
-      smtp: {
-        host: 'smtp.mailgun.org',
-        port: '587',
-        username: null,
-        password: null,
-        encryption: 'tls',
-        timeout: '10',
-        transport: 'smtp'
-      }
-    },
-    from: {
-      address: null,
-      name: null
-    },
-    default: 'smtp'
-  }
+  userInitialCapacity: '5368709120',
+  enableAntihotlink: false,
+  antihotlinkDomains: '',
+  antihotlinkAllowEmpty: true
 })
 
 const loading = ref(false)
@@ -618,18 +355,8 @@ const hasChanges = computed(() => {
   return JSON.stringify(settings) !== JSON.stringify(originalSettings)
 })
 
-// 设置变更处理
-const handleSettingChange = (key: string, event: Event) => {
-  const target = event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-  let value: any = target.value
-
-  // 对于复选框，使用checked属性
-  if (target.type === 'checkbox') {
-    value = (target as HTMLInputElement).checked
-  }
-
-  console.log(`设置 ${key} 已更改为: ${value}`)
-}
+// 设置变更处理（v-model 已同步，hasChanges 由深比较驱动）
+const handleSettingChange = (_key: string, _event: Event) => {}
 
 // 保存设置
 const saveSettings = async () => {
@@ -638,41 +365,34 @@ const saveSettings = async () => {
   saving.value = true
   try {
     // 构建请求数据，映射前端字段到后端字段
+    if (settings.enableAntihotlink && !settings.antihotlinkDomains.trim()) {
+      toast.warning('启用防盗链时请填写允许引用的域名')
+      saving.value = false
+      return
+    }
     const requestData = {
-      // 功能开关设置
       enable_register: settings.enableRegister,
-      enable_gallery: settings.enableGallery,
-      enable_api: settings.enableApi,
-      guest_upload: settings.allowGuestUpload,
-      email_verify: settings.requireEmailVerification,
-      // 应用信息设置
+      enable_antihotlink: settings.enableAntihotlink,
+      antihotlink_domains: settings.antihotlinkDomains.trim(),
+      antihotlink_allow_empty: settings.antihotlinkAllowEmpty,
       app_name: settings.appName,
-      app_version: settings.appVersion,
       icp_no: settings.icpNo,
-      // 站点信息设置
       site_description: settings.siteDescription,
-      site_keywords: settings.siteKeywords,
       site_notice: settings.siteNotice,
-      // 用户设置
-      user_initial_capacity: settings.userInitialCapacity,
-      // 邮件配置
-      mail: JSON.stringify(settings.mailConfig)
+      user_initial_capacity: settings.userInitialCapacity
     }
 
-    console.log('保存设置数据:', requestData)
 
     const response = await adminAPI.updateSystemConfigs(requestData)
-    console.log('保存设置响应:', response)
 
     if (response.data && response.data.status) {
       // 更新原始设置
-      Object.assign(originalSettings, settings)
+      Object.assign(originalSettings, JSON.parse(JSON.stringify(settings)))
       toast.success('设置已保存成功！')
     } else {
       toast.error(`保存失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('保存设置失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`保存失败: ${errorMsg}`)
   } finally {
@@ -683,8 +403,7 @@ const saveSettings = async () => {
 // 重置设置
 const resetSettings = () => {
   // 重置为原始设置
-  Object.assign(settings, originalSettings)
-  console.log('设置已重置')
+  Object.assign(settings, JSON.parse(JSON.stringify(originalSettings)))
 }
 
 const onImportFileChange = (e: Event) => {
@@ -757,69 +476,28 @@ const loadSettings = async () => {
   loading.value = true
   try {
     const response = await adminAPI.getSystemConfigs()
-    console.log('系统配置API响应:', response)
 
     if (response.data && response.data.status) {
       const data = response.data.data
-      console.log('系统配置数据:', data)
 
       // 更新设置，映射后端字段到前端字段
-      settings.enableRegister = data.enable_register || false
-      settings.enableGallery = data.enable_gallery || false
-      settings.enableApi = data.enable_api || false
-      settings.allowGuestUpload = data.guest_upload || false
-      settings.requireEmailVerification = data.email_verify || false
+      settings.enableRegister = data.enable_register === true || data.enable_register === 'true'
+      settings.enableAntihotlink = data.enable_antihotlink === true || data.enable_antihotlink === 'true'
+      settings.antihotlinkDomains = data.antihotlink_domains || ''
+      settings.antihotlinkAllowEmpty = !(data.antihotlink_allow_empty === false || data.antihotlink_allow_empty === 'false')
+      settings.appName = data.app_name || '个人图床'
+      settings.icpNo = data.icp_no || ''
+      settings.siteDescription = data.site_description || ''
+      settings.siteNotice = data.site_notice || ''
+      settings.userInitialCapacity = data.user_initial_capacity || '5368709120'
 
-      // 应用信息设置
-      settings.appName = data.app_name || 'Slink Pro'
-      settings.appVersion = data.app_version || '1.0.0'
-      settings.icpNo = data.icp_no || '5'
-
-      // 站点信息设置
-      settings.siteDescription = data.site_description || 'Slink Pro, Your photo album on the cloud.'
-      settings.siteKeywords = data.site_keywords || 'Slink Pro,slink,丝灵图床'
-      settings.siteNotice = data.site_notice || 'Welcome to Slink Pro!'
-
-      // 用户设置
-      settings.userInitialCapacity = data.user_initial_capacity || '5120000.00'
-
-      // 邮件配置
-      if (data.mail) {
-        try {
-          const mailConfig = typeof data.mail === 'string' ? JSON.parse(data.mail) : data.mail
-          settings.mailConfig = {
-            mailers: {
-              smtp: {
-                host: mailConfig.mailers?.smtp?.host || 'smtp.mailgun.org',
-                port: mailConfig.mailers?.smtp?.port || '587',
-                username: mailConfig.mailers?.smtp?.username || null,
-                password: mailConfig.mailers?.smtp?.password || null,
-                encryption: mailConfig.mailers?.smtp?.encryption || 'tls',
-                timeout: mailConfig.mailers?.smtp?.timeout || '10',
-                transport: mailConfig.mailers?.smtp?.transport || 'smtp'
-              }
-            },
-            from: {
-              address: mailConfig.from?.address || null,
-              name: mailConfig.from?.name || null
-            },
-            default: mailConfig.default || 'smtp'
-          }
-        } catch (error) {
-          console.error('解析邮件配置失败:', error)
-          // 使用默认配置
-        }
-      }
 
       // 保存原始设置
-      Object.assign(originalSettings, settings)
+      Object.assign(originalSettings, JSON.parse(JSON.stringify(settings)))
     } else {
-      console.error('加载设置失败:', response.data?.message)
     }
   } catch (error: any) {
-    console.error('加载设置失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
-    console.error('错误详情:', errorMsg)
   } finally {
     loading.value = false
   }
@@ -827,7 +505,6 @@ const loadSettings = async () => {
 
 // 生命周期
 onMounted(async () => {
-  console.log('系统设置组件已加载')
   await loadSettings()
 })
 </script>

@@ -176,7 +176,6 @@ const loadStrategies = async () => {
       assignedStrategyIds.value = userStrategiesRes.data.data?.strategy_ids || []
     }
   } catch (e) {
-    console.error('加载策略失败:', e)
   } finally {
     loadingStrategies.value = false
   }
@@ -224,7 +223,6 @@ const loadUser = async () => {
       toast.error(`加载用户数据失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('加载用户数据失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`加载用户数据失败: ${errorMsg}`)
   } finally {
@@ -291,7 +289,9 @@ const handleSave = async () => {
     if (userId && selectedPolicyGroupId.value > 0) {
       try {
         await adminAPI.setUserPolicyGroup(userId, selectedPolicyGroupId.value)
-      } catch (e) { console.error('保存策略组失败:', e) }
+      } catch {
+        toast.warning('策略组分配保存失败')
+      }
     }
 
     // 保存策略分配（编辑模式下始终提交，允许清空全部分配）
@@ -299,13 +299,11 @@ const handleSave = async () => {
       try {
         await adminAPI.assignStrategiesToUser(userId, assignedStrategyIds.value)
       } catch (e) {
-        console.error('保存策略失败:', e)
       }
     }
 
     router.push('/admin/users')
   } catch (error: any) {
-    console.error('保存用户数据失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`保存失败: ${errorMsg}`)
   } finally {

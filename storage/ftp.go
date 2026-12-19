@@ -119,7 +119,10 @@ func (s *FTPStorage) GetURL(path string) string {
 func (s *FTPStorage) Exists(path string) (bool, error) {
 	_, err := s.conn.GetEntry(path)
 	if err != nil {
-		return false, nil
+		if isNotFoundErr(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	return true, nil
 }

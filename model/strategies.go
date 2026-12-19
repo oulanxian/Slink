@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"net/url"
 	"strings"
 	"time"
 
@@ -52,6 +53,61 @@ type StrategyConfigData struct {
 	Domain      string `json:"domain"`
 	BasePath    string `json:"base_path"`
 	UseSSL      bool   `json:"use_ssl"`
+	// HostKeyFingerprint SFTP 主机密钥 SHA256 指纹（可选，配置后严格校验）
+	HostKeyFingerprint string            `json:"host_key_fingerprint"`
+	Extra              map[string]string `json:"extra"`
+}
+
+// parseQueriesField 兼容 queries 为 map 或 "k=v&k2=v2" 字符串两种存法
+func parseQueriesField(raw json.RawMessage) map[string]string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(raw, &m); err == nil {
+		return m
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil && strings.TrimSpace(str) != "" {
+		if vals, err := url.ParseQuery(strings.TrimPrefix(str, "?")); err == nil {
+			out := make(map[string]string, len(vals))
+			for k, v := range vals {
+				if len(v) > 0 {
+					out[k] = v[0]
+				}
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON 容忍 queries 字符串形态，避免整份策略配置解析失败
+func (c *StrategyConfigData) UnmarshalJSON(data []byte) error {
+	type alias StrategyConfigData
+	aux := &struct {
+		*alias
+		Queries json.RawMessage `json:"queries"`
+	}{alias: (*alias)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	c.Queries = parseQueriesField(aux.Queries)
+	return nil
+}
+
+// UnmarshalJSON 同上（旧版 StrategyConfig）
+func (c *StrategyConfig) UnmarshalJSON(data []byte) error {
+	type alias StrategyConfig
+	aux := &struct {
+		*alias
+		Queries json.RawMessage `json:"queries"`
+	}{alias: (*alias)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	c.Queries = parseQueriesField(aux.Queries)
+	return nil
 }
 
 // CreateStrategy 创建策略
@@ -149,6 +205,20 @@ func GetStrategyConfigData(strategy *Strategies) (*StrategyConfigData, error) {
 	// 解析原始配置以获取前端保存的字段
 	var rawConfig map[string]interface{}
 	if err := json.Unmarshal([]byte(strategy.Configs), &rawConfig); err == nil {
+		// use_ssl 未显式配置时，云存储/WebDAV 默认走 HTTPS（显式 false 仍尊重，
+		// 如本地 MinIO http 部署）；七牛/又拍/MinIO 旧默认 http 域名已改为 https。
+		if _, ok := rawConfig["use_ssl"]; !ok {
+			switch config.StorageType {
+			case "qiniu", "upyun", "minio", "webdav", "s3", "oss", "cos":
+				config.UseSSL = true
+			}
+		}
+		if fp, ok := rawConfig["host_key_fingerprint"].(string); ok && config.HostKeyFingerprint == "" {
+			config.HostKeyFingerprint = fp
+		}
+		if fp, ok := rawConfig["fingerprint"].(string); ok && config.HostKeyFingerprint == "" {
+			config.HostKeyFingerprint = fp
+		}
 		// WebDAV 字段映射
 		if config.StorageType == "webdav" {
 			// webdav_url -> endpoint

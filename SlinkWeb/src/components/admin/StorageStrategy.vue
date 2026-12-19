@@ -123,16 +123,12 @@ const loadStrategies = async () => {
   loading.value = true
   try {
     const response = await systemAPI.getStorageStrategies()
-    console.log('API响应:', response)
     if (response.data && response.data.status) {
       strategies.value = response.data.data || []
-      console.log('加载的策略列表:', strategies.value)
     } else {
-      console.error('API返回失败:', response.data?.message)
       toast.error(`加载策略失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error) {
-    console.error('加载策略数据失败:', error)
     toast.error('加载策略失败，请检查网络连接')
   } finally {
     loading.value = false
@@ -172,7 +168,6 @@ const filteredStrategies = computed(() => {
 
 // 搜索处理
 const handleSearch = () => {
-  console.log('搜索关键词:', searchKeyword.value)
 }
 
 // 创建处理
@@ -195,7 +190,6 @@ const handleDelete = async (strategy: any) => {
   deletingId.value = strategy.id
   try {
     const response = await systemAPI.deleteStorageStrategy(strategy.id)
-    console.log('删除响应:', response)
     if (response.data && response.data.status) {
       // 重新加载数据
       await loadStrategies()
@@ -204,7 +198,6 @@ const handleDelete = async (strategy: any) => {
       toast.error(`删除失败: ${response.data?.message || '未知错误'}`)
     }
   } catch (error: any) {
-    console.error('删除策略失败:', error)
     const errorMsg = error.response?.data?.error || error.message || '未知错误'
     toast.error(`删除失败: ${errorMsg}`)
   } finally {

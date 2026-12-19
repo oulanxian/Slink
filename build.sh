@@ -1,22 +1,15 @@
 #!/bin/bash
-# Linux/Mac 编译脚本 - 启用 CGO 支持 SQLite
+# Linux/macOS 编译脚本
+# SQLite 为纯 Go 实现（glebarez/sqlite），不需要 CGO / GCC。
+# 注意：运行还需要前端构建产物 SlinkWeb/dist（见 README）；
+# 只想部署的话直接用 Docker：docker compose up -d --build
+set -e
+cd "$(dirname "$0")"
 
-echo "正在编译 Slink (启用 CGO)..."
+echo "正在编译 Slink..."
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o slink .
 
-# 设置 CGO 环境变量
-export CGO_ENABLED=1
-
-# 编译
-go build -o slink main.go
-
-if [ $? -eq 0 ]; then
-    echo ""
-    echo "编译成功！"
-    echo "可执行文件: slink"
-    echo ""
-    echo "运行程序: ./slink"
-else
-    echo ""
-    echo "编译失败！"
-    echo "请确保已安装 GCC 编译器"
-fi
+echo ""
+echo "编译成功！可执行文件: slink"
+echo "运行前请确保已构建前端（cd SlinkWeb && pnpm install && pnpm build）"
+echo "并设置 SLINK_JWT_SECRET 长随机串，然后运行: ./slink"

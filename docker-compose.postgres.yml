@@ -1,26 +1,42 @@
-# Postgres + Redis 全量部署编排（在 Dockerfile 基础上组合）
-# 用法:
-#   1. cd SlinkWeb && pnpm install && pnpm build   # 先构建前端
-#   2. cp .env.example .env 并按需修改(至少设置 SLINK_JWT_SECRET)
-#   3. docker compose -f docker-compose.postgres.yml --env-file .env up -d --build
-#   4. 打开 http://localhost:8080 完成初始化向导:
-#      数据库类型选 postgres,主机 postgres,端口 5432,用户/密码见下方 POSTGRES_*,
-#      缓存选 redis,主机 redis,端口 6379
-# 初始化会把 config/database.json 与 config/cache.json 写入挂载卷,重启后生效不变。
+# Slink 全量部署编排（PostgreSQL + Redis）
+#
+# 个人图床单实例用 docker-compose.yml（SQLite）就够了，资源占用更低、
+# 维护更简单；本文件适合已有 PG/Redis 运维习惯或多实例场景。
+#
+# 用法：
+#   cp .env.example .env        # 改掉 SLINK_JWT_SECRET / POSTGRES_PASSWORD 占位值
+#   docker compose -f docker-compose.postgres.yml up -d --build
+#   浏览器打开 http://127.0.0.1:8080 完成初始化向导：
+#     数据库选 postgres，主机 postgres，端口 5432，用户/密码/库名见 .env 的 POSTGRES_*
+#     缓存选 redis，主机 redis，端口 6379
+#   完成后在后台把默认存储策略 URL 改为 https://你的域名/static
+#
+# 数据目录默认 ./docker-data（.env 里 SLINK_DATA_ROOT 可改）；
+# slink 容器以 uid/gid 1000 运行，宿主机目录不可写时：
+#   mkdir -p docker-data/{config,data,static} && sudo chown -R 1000:1000 docker-data
 services:
   postgres:
     image: postgres:18-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-slink}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env file}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-slink}
     volumes:
-      - ${SLINK_DATA_ROOT:-./docker-data}/pgdata:/var/lib/postgresql/data
+      # PG18 官方镜像的 PGDATA 已改为 /var/lib/postgresql/18/docker，
+      # 卷必须挂 /var/lib/postgresql（挂旧路径 /var/lib/postgresql/data
+      # 新版镜像会直接报错退出或把数据落进匿名卷，重建即丢）
+      - ${SLINK_DATA_ROOT:-./docker-data}/pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
   redis:
@@ -33,26 +49,34 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
   slink:
     build: .
+    # 只绑本机回环，公网访问请走 nginx 反代（见 deploy/nginx.conf.example）。
+    # 警告：不要直接暴露公网——初始化向导完成前任何人都能抢先成为管理员。
     ports:
-      - "${SLINK_PORT:-8080}:8080"
+      - "127.0.0.1:${SLINK_PORT:-8080}:8080"
     environment:
       GIN_MODE: release
-      # 必设长随机串;可用 openssl rand -base64 48
-      SLINK_JWT_SECRET: ${SLINK_JWT_SECRET:?set SLINK_JWT_SECRET in .env file}
+      # 必填长随机串（太短后端会拒绝启动）；可用 openssl rand -base64 48 生成
+      SLINK_JWT_SECRET: ${SLINK_JWT_SECRET:?请在 .env 中设置 SLINK_JWT_SECRET 长随机串}
       SLINK_ADDR: ":8080"
-      # 数据库:初始化向导写入 config/database.json 后以其为准;以下 env 用于首次启动
+      # 数据库：初始化向导写入 config/database.json 后以其为准；以下 env 用于首次启动
       DB_TYPE: postgres
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USER: ${POSTGRES_USER:-slink}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env file}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
       DB_NAME: ${POSTGRES_DB:-slink}
       DB_SSLMODE: disable
-      # 缓存:无 config/cache.json 时由 env 生效(容器场景)
+      # 缓存：无 config/cache.json 时由 env 生效（容器场景）
       CACHE_TYPE: redis
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -65,4 +89,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    mem_limit: 384m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped

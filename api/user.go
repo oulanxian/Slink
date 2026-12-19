@@ -5,6 +5,7 @@ import (
 	"Slink/middleware"
 	"Slink/model"
 	"Slink/utils"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +19,9 @@ type LoginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password" binding:"required,max=128"`
 }
+
+// dummyPasswordHash 用户不存在时也跑一次 bcrypt，抹平响应时序防账号枚举。
+var dummyPasswordHash, _ = utils.HashPassword("dummy-password-for-timing-equalization")
 
 func (r *LoginRequest) loginAccount() string {
 	s := strings.TrimSpace(r.Username)
@@ -84,9 +88,21 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	hash, _ := utils.HashPassword(req.Password)
+	if err := utils.ValidatePassword(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+		return
+	}
+	hash, err := utils.HashPassword(req.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "密码处理失败"})
+		return
+	}
 	defaultConfig := model.GetDefaultUserConfig()
-	configJSON, _ := defaultConfig.ToJSON()
+	configJSON, err := defaultConfig.ToJSON()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "注册失败"})
+		return
+	}
 
 	name := req.Name
 	if name == "" {
@@ -163,26 +179,36 @@ func Login(c *gin.Context) {
 		})
 		return
 	}
+	// 失败限流：同 IP+账号 5 分钟内失败 5 次锁定（另有 IP 维度防喷洒）
+	if locked, retry := utils.CheckAuthRateLimit(c.ClientIP(), acc); locked {
+		c.Header("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+		c.JSON(http.StatusTooManyRequests, gin.H{
+			"status":  false,
+			"message": "登录失败次数过多，请稍后再试",
+		})
+		return
+	}
 	applog.Logger.Info("login attempt", "request_id", middleware.RequestID(c), "account", acc, "client_ip", c.ClientIP())
 	var user model.User
-	if err := model.DB.Where("email = ?", acc).First(&user).Error; err != nil {
-		applog.Logger.Warn("login failed: user not found", "request_id", middleware.RequestID(c), "account", acc)
+	userErr := model.DB.Where("email = ?", acc).First(&user).Error
+	// 用户不存在与密码错误统一文案 + 统一 bcrypt 时序，防账号枚举
+	passwordOK := false
+	if userErr != nil {
+		utils.CheckPassword(dummyPasswordHash, req.Password)
+	} else {
+		passwordOK = utils.CheckPassword(user.Password, req.Password)
+	}
+	if userErr != nil || !passwordOK {
+		utils.RecordAuthFailure(c.ClientIP(), acc)
+		applog.Logger.Warn("login failed", "request_id", middleware.RequestID(c), "account", acc)
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"status":  false,
-			"message": "用户不存在",
-			"error":   "用户不存在",
+			"message": "账号或密码错误",
+			"error":   "账号或密码错误",
 		})
 		return
 	}
-	if !utils.CheckPassword(user.Password, req.Password) {
-		applog.Logger.Warn("login failed: bad password", "request_id", middleware.RequestID(c), "user_id", user.ID, "account", acc)
-		c.JSON(http.StatusUnauthorized, gin.H{
-			"status":  false,
-			"message": "密码错误",
-			"error":   "密码错误",
-		})
-		return
-	}
+	utils.RecordAuthSuccess(c.ClientIP(), acc)
 	token, err := middleware.GenerateToken(user.ID, user.Email)
 	if err != nil {
 		applog.Logger.Error("login token error", "request_id", middleware.RequestID(c), "user_id", user.ID, "error", err)
@@ -231,6 +257,10 @@ func CreateUser(c *gin.Context) {
 		return
 	}
 
+	if err := utils.ValidatePassword(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+		return
+	}
 	hash, err := utils.HashPassword(req.Password)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"status": false, "message": "密码处理失败"})
@@ -285,29 +315,34 @@ func GetUsers(c *gin.Context) {
 		return
 	}
 
-	// 构建不包含敏感信息的用户列表
-	var userResponses []UserListResponse
-	for _, user := range users {
-		//获取用户的所有存储图片的大小
-		// 获取该策略的总存储大小
-		var totalSize int64
-		model.DB.Model(&model.Images{}).Where("user_id = ?", user.ID).Select("COALESCE(SUM(size), 0)").Scan(&totalSize)
+	// 一次 GROUP BY 拿全部用户用量，避免逐用户查询（N+1）
+	type usageRow struct {
+		UserID    uint
+		TotalSize int64
+	}
+	var usageRows []usageRow
+	model.DB.Model(&model.Images{}).
+		Select("user_id, COALESCE(SUM(size), 0) AS total_size").
+		Group("user_id").Scan(&usageRows)
+	usageByUser := make(map[uint]int64, len(usageRows))
+	for _, r := range usageRows {
+		usageByUser[r.UserID] = r.TotalSize
+	}
 
-		// 计算MB
-		usedSizeMB := float64(totalSize) / (1024 * 1024)
-		userResponse := UserListResponse{
+	userResponses := make([]UserListResponse, 0, len(users))
+	for _, user := range users {
+		userResponses = append(userResponses, UserListResponse{
 			ID:            user.ID,
 			Account:       user.Email,
 			Name:          user.Name,
 			IsAdmin:       user.IsAdmin == 1,
 			ImageNums:     user.ImageNums,
 			Capacity:      user.Capacity,
-			UsedSize:      usedSizeMB,
+			UsedSize:      float64(usageByUser[user.ID]) / (1024 * 1024),
 			PolicyGroupID: user.PolicyGroupID,
 			RegisteredIP:  user.RegisteredIP,
 			CreatedAt:     user.CreatedAt.Format("2006-01-02 15:04:05"),
-		}
-		userResponses = append(userResponses, userResponse)
+		})
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -410,6 +445,10 @@ func UpdateUser(c *gin.Context) {
 		existing.GroupID = *req.GroupID
 	}
 	if req.Password != "" {
+		if err := utils.ValidatePassword(req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"status": false, "message": err.Error()})
+			return
+		}
 		hash, err := utils.HashPassword(req.Password)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "密码处理失败"})
@@ -464,22 +503,72 @@ func DeleteUser(c *gin.Context) {
 		return
 	}
 
-	// 清理关联数据：访问令牌、分享、策略分配（图片与文件保留，可由图片管理另行处理）
-	model.DeletePersonalAccessTokensByUsername(model.DB, user.Email)
-	model.DB.Where("user_id = ?", user.ID).Delete(&model.Share{})
-	model.DeleteUserStrategiesByUserID(model.DB, user.ID)
+	var warnings []string
+
+	// 先取该用户全部图片：删记录后按 (strategy_id,path) 引用计数清理物理文件，
+	// 与单图删除共用 deleteImageAndMaybeFile（去重共享文件有其他引用时不删）。
+	var images []model.Images
+	if err := model.DB.Where("user_id = ?", user.ID).Find(&images).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户图片失败，未删除用户"})
+		return
+	}
+	imageIDs := make([]uint, 0, len(images))
+	for i := range images {
+		imageIDs = append(imageIDs, images[i].ID)
+	}
+
+	// 清理分享（本人创建的 + 指向其图片的）与访问令牌、策略分配
+	shareQuery := model.DB.Where("user_id = ?", user.ID)
+	if len(imageIDs) > 0 {
+		shareQuery = model.DB.Where("user_id = ? OR image_id IN ?", user.ID, imageIDs)
+	}
+	if err := shareQuery.Delete(&model.Share{}).Error; err != nil {
+		warnings = append(warnings, "分享记录清理失败: "+err.Error())
+	}
+	if err := model.DeletePersonalAccessTokensByUser(model.DB, user.ID, user.Email); err != nil {
+		warnings = append(warnings, "访问令牌清理失败: "+err.Error())
+	}
+	if err := model.DeleteUserStrategiesByUserID(model.DB, user.ID); err != nil {
+		warnings = append(warnings, "策略分配清理失败: "+err.Error())
+	}
+
+	deletedImages := 0
+	for i := range images {
+		img := &images[i]
+		if _, err := deleteImageAndMaybeFile(img); err != nil {
+			applog.Logger.Warn("delete user: image cleanup failed", "user_id", user.ID, "image_id", img.ID, "error", err)
+			// 区分记录未删与仅物理文件清理失败，如实告知
+			if _, gerr := model.GetImageByID(model.DB, img.ID); gerr == nil {
+				warnings = append(warnings, fmt.Sprintf("图片 %d 记录删除失败: %s", img.ID, err.Error()))
+				continue
+			}
+			warnings = append(warnings, fmt.Sprintf("图片 %d 记录已删除，但物理文件清理失败: %s", img.ID, err.Error()))
+		}
+		deletedImages++
+	}
 
 	if err := model.DeleteUser(model.DB, uint(userID)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "删除用户失败"})
+		resp := gin.H{"status": false, "error": "删除用户失败"}
+		if len(warnings) > 0 {
+			resp["warning"] = strings.Join(warnings, "；")
+			resp["warnings"] = warnings
+		}
+		c.JSON(http.StatusInternalServerError, resp)
 		return
 	}
 
 	middleware.InvalidateUserCache(uint(userID))
 
-	c.JSON(http.StatusOK, gin.H{
-		"status":  true,
-		"message": "删除成功",
-	})
+	resp := gin.H{
+		"status":         true,
+		"message":        "删除成功",
+		"deleted_images": deletedImages,
+	}
+	if len(warnings) > 0 {
+		resp["warning"] = strings.Join(warnings, "；")
+		resp["warnings"] = warnings
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // GetUserImages 获取指定用户的图片列表（管理员功能）
@@ -504,23 +593,39 @@ func GetUserImages(c *gin.Context) {
 		limit = 20
 	}
 
-	// 获取用户的图片列表
-	images, err := model.GetImagesByUserID(model.DB, uint(userID))
+	// 分页获取用户的图片列表（此前忽略 page/limit 全量返回）
+	images, total, err := model.GetImagesByUserIDPaginated(model.DB, uint(userID), page, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取图片列表失败"})
 		return
 	}
 
-	// 构建响应数据
-	var imageDataList []map[string]interface{}
+	// 构建响应数据（策略配置按 strategy_id 缓存，避免逐图查库）
+	imageDataList := make([]map[string]interface{}, 0, len(images))
+	type strategyEntry struct {
+		config  *utils.StrategyConfig
+		isLocal bool
+	}
+	strategyCache := map[uint]*strategyEntry{}
 	for _, img := range images {
-		utilsConfig, err := strategyUtilsConfigForStoredImage(model.DB, &img)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
-			return
+		entry, cached := strategyCache[img.StrategyID]
+		if !cached {
+			st, err := model.GetStrategyForStoredImage(model.DB, img.StrategyID)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+				return
+			}
+			cfg, err := strategyUtilsConfigFromModel(st)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "获取存储策略失败"})
+				return
+			}
+			entry = &strategyEntry{config: cfg, isLocal: strategyIsLocal(st)}
+			strategyCache[img.StrategyID] = entry
 		}
 		pathname := normalizePathnameForLinks(img.Path)
-		links := utils.GenerateImageLinksWithConfig(pathname, img.OriginName, utilsConfig)
+		links := utils.GenerateImageLinksWithConfig(pathname, img.OriginName, entry.config)
+		links = signPrivateLinks(links, pathname, img.OriginName, entry.config, entry.isLocal, img.Permissions, privateLinkTTL)
 
 		imageData := map[string]interface{}{
 			"id":          img.ID,
@@ -541,6 +646,9 @@ func GetUserImages(c *gin.Context) {
 		"status":  true,
 		"message": "获取成功",
 		"data":    imageDataList,
+		"total":   total,
+		"page":    page,
+		"limit":   limit,
 	})
 }
 
@@ -555,17 +663,16 @@ func GetUserStats(c *gin.Context) {
 		return
 	}
 
-	// 获取管理员用户数
-	adminUsers, err := model.GetAdminUsers(model.DB)
-	if err != nil {
+	var adminCount int64
+	if err := model.DB.Model(&model.User{}).Where("is_admin = ?", 1).Count(&adminCount).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取管理员用户数失败"})
 		return
 	}
 
 	stats := gin.H{
 		"total_users":   totalUsers,
-		"admin_users":   len(adminUsers),
-		"regular_users": totalUsers - int64(len(adminUsers)),
+		"admin_users":   adminCount,
+		"regular_users": totalUsers - adminCount,
 	}
 
 	c.JSON(http.StatusOK, gin.H{

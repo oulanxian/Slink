@@ -55,9 +55,18 @@ func UploadImageV2(c *gin.Context) {
 	if !ok {
 		return
 	}
+	release, ok := guardUploadRequest(c, policy)
+	if !ok {
+		return
+	}
+	defer release()
 
 	// 获取文件
 	file, err := c.FormFile("image")
+	if isBodyTooLarge(err) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件大小超过限制"})
+		return
+	}
 	if err != nil {
 		applog.Logger.Warn("upload v2: no file", "request_id", rid, "user_id", userID, "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "未选择图片"})
@@ -68,25 +77,10 @@ func UploadImageV2(c *gin.Context) {
 		"filename", file.Filename, "size", file.Size, "client_ip", c.ClientIP())
 
 	// 检查文件大小限制
-	maxSizeKB := policy.MaximumFileSize
+	maxSizeKB := policy.EffectiveMaximumFileSizeKB()
 	if file.Size > int64(maxSizeKB*1024) {
 		applog.Logger.Warn("upload v2: file too large", "request_id", rid, "user_id", userID, "size", file.Size, "max_kb", maxSizeKB)
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("文件大小超过限制（%dKB）", maxSizeKB)})
-		return
-	}
-
-	// 检查文件类型
-	fileExt := strings.ToLower(filepath.Ext(file.Filename))
-	isValidType := false
-	for _, suffix := range policy.AcceptedFileSuffixes {
-		if "."+suffix == fileExt {
-			isValidType = true
-			break
-		}
-	}
-	if !isValidType {
-		applog.Logger.Warn("upload v2: bad file type", "request_id", rid, "user_id", userID, "ext", fileExt)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件类型"})
 		return
 	}
 
@@ -101,6 +95,11 @@ func UploadImageV2(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "读取上传文件失败"})
 		return
 	}
+	if !validateUploadContent(c, policy, data, file.Filename) {
+		return
+	}
+	// 配额/去重/落盘/建记录临界区（防并发超配额与重复落盘）
+	defer lockUploadCritical(user.ID, hashBytesMD5(data))()
 
 	// 原样存储：落盘文件与原图格式/MD5 完全一致；容量按原图大小计
 	if !checkUserCapacity(c, user, int64(len(data))) {
@@ -109,7 +108,7 @@ func UploadImageV2(c *gin.Context) {
 	}
 
 	// 落盘前按内容 MD5 去重：重复图片只建引用记录，不再写入存储
-	if attemptDedupUpload(c, hashBytesMD5(data), userID.(uint), file.Filename, userConfig) {
+	if attemptDedupUpload(c, hashBytesMD5(data), user, file.Filename, userConfig) {
 		applog.Logger.Info("upload v2: dedup hit (pre-save)", "request_id", rid, "user_id", userID)
 		return
 	}
@@ -144,7 +143,7 @@ func UploadImageV2(c *gin.Context) {
 		Path:        imageInfo.Path,
 		Name:        filepath.Base(imageInfo.Path),
 		OriginName:  imageInfo.OriginName,
-		Size:        int64(imageInfo.Size * 1024 * 1024),
+		Size:        imageInfo.SizeBytes,
 		Mimetype:    imageInfo.Mimetype,
 		Extension:   imageInfo.Extension,
 		Md5:         imageInfo.MD5,
@@ -160,11 +159,18 @@ func UploadImageV2(c *gin.Context) {
 	model.SetImagePermissionFromUserConfig(imageRecord, userConfig)
 
 	// 保存到数据库（含MD5去重）
+	savedPath := imageInfo.Path
 	imageRecord, isDup, err := createImageRecordWithDedup(imageRecord)
 	if err != nil {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload v2: db insert failed", "request_id", rid, "user_id", userID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
 		return
+	}
+
+	if isDup {
+		// 并发下已存在原始图：删掉刚落盘的副本，只保留引用记录
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 	}
 
 	// 更新用户图片数量
@@ -182,6 +188,7 @@ func UploadImageV2(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(imageRecord.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, imageInfo.OriginName, utilsConfig)
+	links = signPrivateLinks(links, pathname, imageInfo.OriginName, utilsConfig, isLocalStorageType(strategyConfigData.StorageType), imageRecord.Permissions, privateLinkTTL)
 
 	if isDup {
 		applog.Logger.Info("upload v2: dedup hit", "request_id", rid, "user_id", userID,
@@ -200,6 +207,7 @@ func UploadImageV2(c *gin.Context) {
 			Pathname:   pathname,
 			OriginName: imageInfo.OriginName,
 			Size:       imageInfo.Size,
+			SizeBytes:  imageInfo.SizeBytes,
 			Mimetype:   imageInfo.Mimetype,
 			MD5:        imageInfo.MD5,
 			SHA1:       imageInfo.SHA1,
@@ -231,6 +239,11 @@ func UploadImageFromURLV2(c *gin.Context) {
 	if !ok {
 		return
 	}
+	release, ok := guardJSONRequest(c)
+	if !ok {
+		return
+	}
+	defer release()
 
 	// 解析请求体
 	var requestData struct {
@@ -247,49 +260,18 @@ func UploadImageFromURLV2(c *gin.Context) {
 	applog.Logger.Info("upload url v2: start", "request_id", rid, "user_id", userID, "remote_url", requestData.URL, "strategy_id", requestData.StrategyID)
 
 	// 下载图片（带协议校验、超时与大小限制）
-	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.MaximumFileSize)
+	imageData, contentType, err := fetchRemoteImage(requestData.URL, policy.EffectiveMaximumFileSizeKB())
 	if err != nil {
 		applog.Logger.Warn("upload url v2: fetch failed", "request_id", rid, "user_id", userID, "error", err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	// 获取文件扩展名
-	urlPath := requestData.URL
-	ext := filepath.Ext(urlPath)
-	if ext == "" {
-		switch contentType {
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/png":
-			ext = ".png"
-		case "image/gif":
-			ext = ".gif"
-		case "image/webp":
-			ext = ".webp"
-		default:
-			ext = ".jpg"
-		}
-	}
-
-	// 检查文件类型
-	isValidType := false
-	for _, suffix := range policy.AcceptedFileSuffixes {
-		if "."+suffix == strings.ToLower(ext) {
-			isValidType = true
-			break
-		}
-	}
-	if !isValidType {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的文件类型"})
+	filename := filenameFromRemoteURL(requestData.URL, contentType, imageData)
+	if !validateUploadContent(c, policy, imageData, filename) {
 		return
 	}
-
-	// 生成文件名
-	filename := filepath.Base(urlPath)
-	if filename == "" || filename == "." {
-		filename = "image" + ext
-	}
+	defer lockUploadCritical(user.ID, hashBytesMD5(imageData))()
 
 	userConfig, err := user.GetUserConfig()
 	if err != nil {
@@ -303,7 +285,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 	}
 
 	// 落盘前按内容 MD5 去重：重复图片只建引用记录，不再写入存储
-	if attemptDedupUpload(c, hashBytesMD5(imageData), userID.(uint), filename, userConfig) {
+	if attemptDedupUpload(c, hashBytesMD5(imageData), user, filename, userConfig) {
 		applog.Logger.Info("upload url v2: dedup hit (pre-save)", "request_id", rid, "user_id", userID)
 		return
 	}
@@ -339,7 +321,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 		Path:        imageInfo.Path,
 		Name:        filepath.Base(imageInfo.Path),
 		OriginName:  imageInfo.OriginName,
-		Size:        int64(imageInfo.Size * 1024 * 1024),
+		Size:        imageInfo.SizeBytes,
 		Mimetype:    imageInfo.Mimetype,
 		Extension:   imageInfo.Extension,
 		Md5:         imageInfo.MD5,
@@ -354,8 +336,14 @@ func UploadImageFromURLV2(c *gin.Context) {
 	model.SetImagePermissionFromUserConfig(imageRecord, userConfig)
 
 	// 保存到数据库（含MD5去重）
-	imageRecord, _, err = createImageRecordWithDedup(imageRecord)
+	savedPath := imageInfo.Path
+	var isDup bool
+	imageRecord, isDup, err = createImageRecordWithDedup(imageRecord)
+	if isDup {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
+	}
 	if err != nil {
+		cleanupOrphanFile(strategy, strategyConfigData, savedPath)
 		applog.Logger.Error("upload url v2: db insert failed", "request_id", rid, "user_id", userID, "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "保存图片记录失败"})
 		return
@@ -375,6 +363,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 
 	pathname := normalizePathnameForLinks(imageRecord.Path)
 	links := utils.GenerateImageLinksWithConfig(pathname, imageInfo.OriginName, utilsConfig)
+	links = signPrivateLinks(links, pathname, imageInfo.OriginName, utilsConfig, isLocalStorageType(strategyConfigData.StorageType), imageRecord.Permissions, privateLinkTTL)
 
 	applog.Logger.Info("upload url v2: success", "request_id", rid, "user_id", userID,
 		"image_id", imageRecord.ID, "pathname", pathname, "md5", imageInfo.MD5, "strategy_id", strategy.ID)
@@ -387,6 +376,7 @@ func UploadImageFromURLV2(c *gin.Context) {
 			Pathname:   pathname,
 			OriginName: imageInfo.OriginName,
 			Size:       imageInfo.Size,
+			SizeBytes:  imageInfo.SizeBytes,
 			Mimetype:   imageInfo.Mimetype,
 			MD5:        imageInfo.MD5,
 			SHA1:       imageInfo.SHA1,
@@ -425,6 +415,13 @@ func convertStrategyToStorageConfig(strategyConfig *model.StrategyConfigData) *s
 		} else {
 			config.BasePath = "static"
 		}
+	}
+
+	if strategyConfig.HostKeyFingerprint != "" {
+		config.Extra["host_key_fingerprint"] = strategyConfig.HostKeyFingerprint
+	}
+	for k, v := range strategyConfig.Extra {
+		config.Extra[k] = v
 	}
 
 	// 如果没有指定域名，使用URL

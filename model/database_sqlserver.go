@@ -10,13 +10,11 @@ import (
 // InitSQLServer 初始化SQLServer数据库连接
 // 连接到SQLServer数据库并创建数据库（如果不存在）
 func InitSQLServer(config *DBConfig) (*gorm.DB, error) {
+	if err := validateDBConfig(config); err != nil {
+		return nil, err
+	}
 	// 先连接到master数据库
-	dsn := fmt.Sprintf("sqlserver://%s:%s@%s:%d?database=master",
-		config.User,
-		config.Password,
-		config.Host,
-		config.Port,
-	)
+	dsn := sqlServerDSN(config, "master")
 
 	db, err := gorm.Open(sqlserver.Open(dsn), &gorm.Config{})
 	if err != nil {
@@ -24,6 +22,7 @@ func InitSQLServer(config *DBConfig) (*gorm.DB, error) {
 	}
 
 	// 创建数据库
+	// DBName 已过标识符白名单校验，可安全拼接
 	createDBsql := fmt.Sprintf("IF NOT EXISTS (SELECT name FROM sys.databases WHERE name = '%s') CREATE DATABASE [%s]", config.DBName, config.DBName)
 	if err := db.Exec(createDBsql).Error; err != nil {
 		// 数据库可能已存在，忽略错误
@@ -37,13 +36,7 @@ func InitSQLServer(config *DBConfig) (*gorm.DB, error) {
 	sqlDB.Close()
 
 	// 连接到指定数据库
-	dsn = fmt.Sprintf("sqlserver://%s:%s@%s:%d?database=%s",
-		config.User,
-		config.Password,
-		config.Host,
-		config.Port,
-		config.DBName,
-	)
+	dsn = sqlServerDSN(config, config.DBName)
 
 	db, err = gorm.Open(sqlserver.Open(dsn), &gorm.Config{})
 	if err != nil {

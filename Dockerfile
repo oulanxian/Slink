@@ -1,62 +1,74 @@
-# 前端请在宿主机先构建，再打包镜像（本文件不在容器内跑 Node）：
-#   cd SlinkWeb && pnpm install && pnpm run build
-# 需要存在 SlinkWeb/dist（含 index.html 等）。
+# Slink 多阶段构建：前端在容器内构建，全新 clone 一条命令即可起：
+#   cp .env.example .env   # 改掉里面的占位密钥
+#   docker compose up -d --build
+# 宿主机不需要 Node / pnpm / Go。
 
-# 构建阶段：用 Alpine 替代 Debian，更轻量且漏洞更少
-FROM golang:1.26-alpine AS backend
+# ---------- 阶段 1：构建前端 ----------
+FROM node:22-alpine3.22 AS frontend
 
-# 安装必要构建工具
+WORKDIR /web
+
+# 先只拷依赖清单，利用层缓存；pnpm 版本与 SlinkWeb/package.json 的
+# packageManager 字段锁定一致（pnpm@10.13.1）
+COPY SlinkWeb/package.json SlinkWeb/pnpm-lock.yaml ./
+RUN corepack enable \
+    && corepack prepare pnpm@10.13.1 --activate \
+    && pnpm install --frozen-lockfile
+
+COPY SlinkWeb/ ./
+RUN pnpm build \
+    && test -f dist/index.html
+
+# ---------- 阶段 2：构建后端 ----------
+FROM golang:1.25-alpine3.22 AS backend
+
 RUN apk add --no-cache git ca-certificates tzdata \
     && update-ca-certificates
 
 WORKDIR /src
 
-# SQLite 使用 github.com/glebarez/sqlite（纯 Go / modernc），与 CGO_ENABLED=0 兼容
-ENV CGO_ENABLED=0
-ENV GOOS=linux
-ENV GOTOOLCHAIN=auto
+# SQLite 使用 github.com/glebarez/sqlite（纯 Go / modernc），CGO_ENABLED=0 静态编译
+ENV CGO_ENABLED=0 \
+    GOOS=linux \
+    GOTOOLCHAIN=local
 
 COPY go.mod go.sum ./
 RUN go mod download
 
+# .dockerignore 已排除 config/ static/ data.db SlinkWeb/dist node_modules 等，
+# 这里拷进来的是纯源码
 COPY . .
 
-# 验证前端构建产物
-RUN test -d SlinkWeb/dist && test -f SlinkWeb/dist/index.html || (echo "缺少 SlinkWeb/dist，请先执行: cd SlinkWeb && pnpm run build" >&2 && exit 1)
+RUN go build -ldflags="-s -w" -trimpath -o /slink .
 
-# 纯 Go 静态编译，加上 -trimpath 进一步减小体积并提高可移植性
-RUN go build -ldflags="-s -w -extldflags=-static" -trimpath -o /slink .
+# ---------- 阶段 3：运行 ----------
+FROM alpine:3.22
 
-# 运行阶段：用 Alpine 替代 Debian slim，漏洞少 90%+
-FROM alpine:latest
-
-# 1. 升级所有系统包，修复已知漏洞（这步解决你截图里的 CVE 问题）
-# 2. 安装必要运行时依赖（ca-certificates 用于 HTTPS 请求）
-# 3. 创建非 root 用户（安全最佳实践）
-RUN apk --no-cache upgrade \
-    && apk add --no-cache ca-certificates tzdata \
+# ca-certificates 用于 HTTPS 请求；wget 为 BusyBox 自带（健康检查用）
+# 创建非 root 用户（uid/gid 1000，宿主机挂载目录需对该 uid 可写，见 compose 注释）
+RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -g 1000 slink \
     && adduser -D -h /app -s /sbin/nologin -G slink -u 1000 slink \
     && rm -rf /var/cache/apk/*
 
 WORKDIR /app
 
-# 创建必要目录并设置权限
-RUN mkdir -p /app/config /app/data /app/static \
+RUN mkdir -p /app/config /app/data /app/static /app/SlinkWeb/dist \
     && chown -R slink:slink /app
 
-# 复制编译好的二进制和前端资源
 COPY --from=backend /slink /app/slink
-COPY --from=backend /src/SlinkWeb/dist /app/SlinkWeb/dist
+COPY --from=frontend /web/dist /app/SlinkWeb/dist
 
 USER slink
 EXPOSE 8080
-ENV GIN_MODE=release
-ENV SLINK_ADDR=:8080
-ENV DB_NAME=/app/data/data.db
+ENV GIN_MODE=release \
+    SLINK_ADDR=:8080 \
+    DB_TYPE=sqlite \
+    DB_NAME=/app/data/data.db
 
-# 健康检查（可选但推荐）
-HEALTHCHECK --interval=30s --timeout=3s \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+# 后端提供真 /health 端点；BusyBox wget 只支持 -q / -O / -T 等参数，
+# 不要用 GNU wget 的 --no-verbose / --tries / --spider
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/health || exit 1
 
 CMD ["/app/slink"]
