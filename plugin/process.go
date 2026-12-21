@@ -62,6 +62,13 @@ func (m *Manager) Start(id string) (Status, error) {
 
 	dir := m.pluginDir(id)
 	entry := filepath.Join(dir, filepath.FromSlash(rec.Manifest.Entry))
+	// 统一转绝对路径：Windows 上 CreateProcess 对相对的 lpApplicationName 按
+	// 子进程工作目录（cmd.Dir）解析而非父进程 CWD，相对 DataDir 时会拼出
+	// data\plugins\<id>\data\plugins\<id>\... 的错误路径导致启动失败；
+	// Unix 下 chdir 后 exec 相对路径同理，绝对路径两侧都稳。
+	if abs, err := filepath.Abs(entry); err == nil {
+		entry = abs
+	}
 	if _, err := os.Stat(entry); err != nil {
 		return Status{}, errf(CodeStartFailed, "插件 entry 不存在: %v", err)
 	}
